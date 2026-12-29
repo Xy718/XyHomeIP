@@ -16,8 +16,13 @@ permissions:
 
 jobs:
   release:
-    name: Build & Publish macOS + Windows Release
-    runs-on: macos-latest
+    name: Build & Publish (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel]
     env:
       TRAFFIC_BOX_REPO: "Xy718/traffic-box"
       TRAFFIC_BOX_TAG: "v1.0.7"
@@ -42,6 +47,8 @@ jobs:
 
       - name: Verify version consistency
         id: ver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           CODE_VER="$(sed -n 's/^const DaemonVersion = "\(.*\)"/\1/p' internal/daemon/server.go | head -n 1)"
@@ -56,8 +63,15 @@ jobs:
           fi
           echo "version=${CODE_VER}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          if [[ "$(gh release view "$TAG_NAME" --json assets -q '.assets | length' 2>/dev/null || echo 0)" -ge 5 ]]; then
+            echo "already_published=1" >> "$GITHUB_OUTPUT"
+            echo "Release $TAG_NAME already contains all 5 dual-platform assets; skipping duplicate build."
+          else
+            echo "already_published=0" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Stage verified dual-platform kernels (traffic-box, sing-box, wintun.dll)
+        if: steps.ver.outputs.already_published != '1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -97,14 +111,24 @@ jobs:
           fi
 
           chmod +x "$RUNNER_TEMP/kernels/traffic-box"
-          "$RUNNER_TEMP/kernels/traffic-box" version
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            "$RUNNER_TEMP/kernels/traffic-box" version
+          else
+            lipo -archs "$RUNNER_TEMP/kernels/traffic-box" | grep -qw "arm64"
+          fi
 
           SB_DL="$(mktemp -d)"
           curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-darwin-arm64.tar.gz" -o "$SB_DL/sb-mac.tar.gz"
           tar -xzf "$SB_DL/sb-mac.tar.gz" -C ".cache/sing-box-macos-${SINGBOX_VERSION}" --strip-components=1 "sing-box-${SINGBOX_VERSION}-darwin-arm64/sing-box"
           chmod +x ".cache/sing-box-macos-${SINGBOX_VERSION}/sing-box"
           sudo mkdir -p /usr/local/bin
-          sudo cp ".cache/sing-box-macos-${SINGBOX_VERSION}/sing-box" /usr/local/bin/sing-box
+          if [[ "$(uname -m)" == "arm64" ]]; then
+            sudo cp ".cache/sing-box-macos-${SINGBOX_VERSION}/sing-box" /usr/local/bin/sing-box
+          else
+            curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-darwin-amd64.tar.gz" -o "$SB_DL/sb-mac-amd64.tar.gz"
+            tar -xzf "$SB_DL/sb-mac-amd64.tar.gz" -C "$SB_DL" --strip-components=1 "sing-box-${SINGBOX_VERSION}-darwin-amd64/sing-box"
+            sudo cp "$SB_DL/sing-box" /usr/local/bin/sing-box
+          fi
           sudo chmod +x /usr/local/bin/sing-box
 
           curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-windows-amd64.zip" -o "$SB_DL/sb-win.zip"
@@ -116,15 +140,19 @@ jobs:
           rm -rf "$TB_DL" "$SB_DL"
 
       - name: Run unit tests (macOS)
+        if: steps.ver.outputs.already_published != '1'
         run: |
           go test ./internal/model ./internal/netenv ./internal/daemon
 
       - name: Build frontend & macOS arm64 bundles (.app, .zip, .dmg)
+        if: steps.ver.outputs.already_published != '1'
         run: |
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           (cd web && npm ci && npm test)
-          TRAFFIC_BOX_BIN="$RUNNER_TEMP/kernels/traffic-box" bash scripts/build.sh
+          TRAFFIC_BOX_BIN="$RUNNER_TEMP/kernels/traffic-box" \
+            SINGBOX_BIN="$PWD/.cache/sing-box-macos-${SINGBOX_VERSION}/sing-box" \
+            bash scripts/build.sh
 
           MAC_ZIP="dist/XyHomeIP-v${VERSION}-macos-arm64.zip"
           MAC_DMG="dist/XyHomeIP-v${VERSION}-macos-arm64.dmg"
@@ -139,6 +167,7 @@ jobs:
           rm -rf "$DMG_STAGE"
 
       - name: Cross-compile Windows amd64 installer & portable archive
+        if: steps.ver.outputs.already_published != '1'
         run: |
           set -euo pipefail
           SKIP_WEB_BUILD=1 \
@@ -146,6 +175,7 @@ jobs:
             bash scripts/build-windows.sh
 
       - name: Verify all 4 dual-platform artifacts & generate SHA256SUMS.txt
+        if: steps.ver.outputs.already_published != '1'
         run: |
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
@@ -167,14 +197,14 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Publish GitHub Release
+        if: steps.ver.outputs.already_published != '1'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           TAG="${{ steps.ver.outputs.tag }}"
-          if [[ "${{ github.event_name }}" == "push" ]] && \
-             [[ "$(gh release view "$TAG" --json assets -q '.assets | length' 2>/dev/null || echo 0)" -ge 5 ]]; then
+          if [[ "$(gh release view "$TAG" --json assets -q '.assets | length' 2>/dev/null || echo 0)" -ge 5 ]]; then
             echo "Release $TAG already contains all 5 dual-platform assets; preserving existing release."
             exit 0
           fi
@@ -202,3 +232,22 @@ jobs:
             gh release create "$TAG" "${ASSETS[@]}" --title "XyHomeIP ${TAG}" --notes-file "$NOTES_FILE"
           fi
           rm -f "$NOTES_FILE"
+
+  verify-release:
+    name: Verify Published Dual-Platform Release
+    runs-on: ubuntu-latest
+    needs: release
+    if: always()
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Verify all 5 release assets on GitHub Release
+        run: |
+          set -euo pipefail
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          COUNT="$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets | length' 2>/dev/null || echo 0)"
+          if [[ "$COUNT" -lt 5 ]]; then
+            echo "Error: Release $TAG has only $COUNT assets (expected 5)" >&2
+            exit 1
+          fi
+          gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[].name'
