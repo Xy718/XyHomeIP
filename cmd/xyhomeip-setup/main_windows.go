@@ -22,11 +22,12 @@ import (
 	"time"
 	"unsafe"
 
+	"xy-home-ip/internal/model"
 	"xy-home-ip/internal/netenv"
 	"xy-home-ip/internal/singbox"
 )
 
-var setupVersion = "1.0.1"
+var setupVersion = "1.0.2"
 
 //go:embed payload/*
 var embeddedPayloadFS embed.FS
@@ -81,36 +82,51 @@ func stopRunningProcesses(installDir string) {
 
 	userHome, _ := os.UserHomeDir()
 	cfgDir := netenv.DefaultConfigDir(userHome)
-	listenAddr := "127.0.0.1:21899"
+	listenAddr := model.DefaultListenAddr
+	rawCfgAddr := ""
 	if b, err := os.ReadFile(filepath.Join(cfgDir, "config.json")); err == nil {
 		var c struct {
 			ListenAddr string `json:"listen_addr"`
 		}
-		if json.Unmarshal(b, &c) == nil && strings.TrimSpace(c.ListenAddr) != "" {
-			listenAddr = strings.TrimSpace(c.ListenAddr)
+		if json.Unmarshal(b, &c) == nil {
+			rawCfgAddr = strings.TrimSpace(c.ListenAddr)
+			listenAddr = model.NormalizeListenAddr(rawCfgAddr)
 		}
 	}
-	sentShutdown := false
+	var shutdownAddrs []string
+	shutdownAddrs = append(shutdownAddrs, listenAddr)
+	if rawCfgAddr != "" && rawCfgAddr != listenAddr {
+		shutdownAddrs = append(shutdownAddrs, rawCfgAddr)
+	}
+	var waitAddr string
 	if b, err := os.ReadFile(filepath.Join(cfgDir, "api.token")); err == nil {
 		tok := strings.TrimSpace(string(b))
 		if tok != "" {
-			req, rErr := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/api/daemon/shutdown", nil)
-			if rErr == nil {
-				req.Header.Set("X-XyHomeIP-Token", tok)
-				cl := &http.Client{Timeout: 1200 * time.Millisecond}
-				if resp, dErr := cl.Do(req); dErr == nil {
-					_ = resp.Body.Close()
-					sentShutdown = true
+			for _, addr := range shutdownAddrs {
+				req, rErr := http.NewRequest(http.MethodPost, "http://"+addr+"/api/daemon/shutdown", nil)
+				if rErr == nil {
+					req.Header.Set("X-XyHomeIP-Token", tok)
+					cl := &http.Client{Timeout: 1200 * time.Millisecond}
+					if resp, dErr := cl.Do(req); dErr == nil {
+						ok := resp.StatusCode == http.StatusOK
+						_ = resp.Body.Close()
+						if ok && waitAddr == "" {
+							waitAddr = addr
+						}
+					}
 				}
 			}
 		}
 	}
-	if sentShutdown || isTCPAddrListening(listenAddr) {
+	if waitAddr == "" && isTCPAddrListening(listenAddr) {
+		waitAddr = listenAddr
+	}
+	if waitAddr != "" {
 		// Wait for elevated xyhomeipd.exe to cleanly terminate its elevated sing-box.exe child
 		// and restore Windows system proxy before unprivileged taskkill or file extraction runs.
 		deadline := time.Now().Add(3500 * time.Millisecond)
 		for time.Now().Before(deadline) {
-			if !isTCPAddrListening(listenAddr) {
+			if !isTCPAddrListening(waitAddr) {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

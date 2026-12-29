@@ -780,3 +780,35 @@ func jsonNumberString(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestPingAppIdentityAndVersion(t *testing.T) {
+	store, err := model.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(store, "", t.TempDir())
+	defer srv.Shutdown()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := http.Get(ts.URL + "/api/ping")
+	if err != nil {
+		t.Fatalf("GET /api/ping failed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from /api/ping, got %d", resp.StatusCode)
+	}
+	var payload struct {
+		OK      bool   `json:"ok"`
+		App     string `json:"app"`
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode /api/ping failed: %v", err)
+	}
+	if !payload.OK || payload.App != "xyhomeip" || payload.Version != DaemonVersion {
+		t.Fatalf("unexpected /api/ping payload: %+v (want app=xyhomeip version=%s)", payload, DaemonVersion)
+	}
+}

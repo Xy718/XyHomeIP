@@ -276,7 +276,7 @@ func (s *Server) sampleMonitorTick() {
 	physNIC := s.lastPhysicalNIC
 	s.mu.Unlock()
 	if physNIC == "" {
-		env := netenv.Detect(21899, 21999, s.userHome)
+		env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 		physNIC = env.PhysicalInterface
 	}
 	if physNIC == "" {

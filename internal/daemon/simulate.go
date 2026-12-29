@@ -140,7 +140,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	physNIC := env.PhysicalInterface
 	if physNIC == "" {
 		physNIC = defaultPhysNICFallback()

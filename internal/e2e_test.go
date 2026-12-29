@@ -140,7 +140,7 @@ func TestSingBoxConfigCheckWithRealKernel(t *testing.T) {
 		},
 	}
 
-	env := netenv.Detect(21899, 21999, "")
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, "")
 	sbCfg, err := singbox.BuildConfig(cfg, env, true, 21901)
 	if err != nil {
 		t.Fatalf("BuildConfig failed: %v", err)
@@ -641,7 +641,7 @@ func TestSingBoxConfigWithSeriesDomainsAndApps(t *testing.T) {
 			Domains: []string{"google.com", "full:accounts.google.com", "keyword:gemini"},
 		},
 	}
-	env := netenv.Detect(21899, 21999, "")
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, "")
 	sbCfg, err := singbox.BuildConfig(cfg, env, true, 21901)
 	if err != nil {
 		t.Fatalf("BuildConfig failed: %v", err)
@@ -816,7 +816,7 @@ proxies:
 		}
 	}
 
-	env := netenv.Detect(21899, 21999, "")
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, "")
 	for _, mode := range []string{"rule", "global", "direct"} {
 		cfg := model.DefaultConfig()
 		cfg.Enabled = true
@@ -1086,7 +1086,7 @@ rules:
 		Nodes:          nodes,
 		RuleChunks:     chunks,
 	}
-	env := netenv.Detect(21899, 21999, "")
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, "")
 	sbCfg, err := singbox.BuildConfigWithClashAPI(cfg, env, true, 21901, 21903, "test-sec")
 	if err != nil {
 		t.Fatalf("BuildConfigWithClashAPI failed: %v", err)
@@ -1253,7 +1253,7 @@ proxies:
 		Nodes:          rawNodes,
 	}
 
-	env := netenv.Detect(21899, 21999, "")
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, "")
 	env.LocalSubnets = append(env.LocalSubnets, "1.0.1.1/32", "198.18.7.121/32")
 	env.VPNTunnels = []netenv.VPNTunnelInfo{
 		{
@@ -1526,7 +1526,7 @@ proxies:
 			{ID: "c7", Type: "DOMAIN-SUFFIX", Value: "tail-append.org", Action: "proxy", Position: "append", Enabled: true},
 		},
 	}
-	env := netenv.Detect(21899, 21999, "")
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, "")
 	sbCfg, err := singbox.BuildConfig(cfg, env, true, 21901)
 	if err != nil {
 		t.Fatalf("BuildConfig with CustomRules failed: %v", err)
@@ -3535,7 +3535,7 @@ func TestOrphanPortConflictAutoRemapAndMonitorTelemetry(t *testing.T) {
 		t.Skip("sing-box binary not found")
 	}
 
-	// Simulate an orphaned sing-box process holding Clash.ListenPort, Residential LocalPort, and default clash_api port (21903)
+	// Simulate an orphaned sing-box process holding Clash.ListenPort, Residential LocalPort, and default clash_api port (22903)
 	// returning HTTP 401 Unauthorized for new Bearer tokens.
 	orphanClashLn, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -3551,8 +3551,8 @@ func TestOrphanPortConflictAutoRemapAndMonitorTelemetry(t *testing.T) {
 	defer orphanResLn.Close()
 	occupiedResPort := orphanResLn.Addr().(*net.TCPAddr).Port
 
-	// Also occupy 21903 with a fake HTTP 401 listener if 21903 is currently free on the test host
-	if orphanAPILn, aErr := net.Listen("tcp4", "127.0.0.1:21903"); aErr == nil {
+	// Also occupy 22903 with a fake HTTP 401 listener if 22903 is currently free on the test host
+	if orphanAPILn, aErr := net.Listen("tcp4", "127.0.0.1:22903"); aErr == nil {
 		srv401 := &http.Server{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -4081,9 +4081,14 @@ func TestSameDirDaemonMatcherAndAsyncBootPingReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("/api/ping failed during async boot: %v", err)
 	}
+	var pingBody struct {
+		OK  bool   `json:"ok"`
+		App string `json:"app"`
+	}
+	_ = json.NewDecoder(pingResp.Body).Decode(&pingBody)
 	_ = pingResp.Body.Close()
-	if pingResp.StatusCode != http.StatusOK {
-		t.Fatalf("expected 200 from /api/ping during async boot, got %d", pingResp.StatusCode)
+	if pingResp.StatusCode != http.StatusOK || !pingBody.OK || pingBody.App != "xyhomeip" {
+		t.Fatalf("expected 200 and app=xyhomeip from /api/ping during async boot, got status=%d body=%+v", pingResp.StatusCode, pingBody)
 	}
 
 	// 2. /api/status waits until StartBackgroundWatcher completes initial Reconcile

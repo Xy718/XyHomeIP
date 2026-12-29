@@ -805,7 +805,7 @@ func (u *Updater) doGitHubRequest(ctx context.Context, cfg model.AppConfig, meth
 	// Fallback 2: Physical-NIC-bound direct connection + physical-NIC-bound public DNS resolver,
 	// bypassing any wedged WinTun / TUN virtual adapter routes or unresponsive synthetic TUN DNS.
 	if ctx.Err() == nil && u.srv != nil {
-		env := netenv.Detect(21899, 21999, u.effectiveUserHome())
+		env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, u.effectiveUserHome())
 		physNIC := strings.TrimSpace(env.PhysicalInterface)
 		if physNIC == "" {
 			u.srv.mu.Lock()

@@ -132,7 +132,7 @@ func DefaultClashConfig() ClashConfig {
 	return ClashConfig{
 		Enabled:        false,
 		Mode:           "rule",
-		ListenPort:     21902,
+		ListenPort:     DefaultClashListenPort,
 		SetSystemProxy: true,
 		SelectedNodeID: ClashAutoNodeID,
 		Subscriptions:  []ClashSubscription{},
@@ -280,7 +280,7 @@ func NormalizeClashConfig(c *ClashConfig) {
 	}
 	if c.ListenPort <= 0 {
 		// Upgrading from pre-v2.0.0 config where clash was unset.
-		c.ListenPort = 21902
+		c.ListenPort = DefaultClashListenPort
 		c.SetSystemProxy = true
 	}
 	switch strings.ToLower(strings.TrimSpace(c.Mode)) {

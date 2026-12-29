@@ -918,7 +918,7 @@ func setSystemProxyOS(enable bool, host string, port int, customBypass ...string
 					p, _ = strconv.Atoi(v)
 				}
 			}
-			if enabled && local && p >= 21899 && p <= 21999 {
+			if enabled && local && p >= 22899 && p <= 22999 {
 				shouldClear = true
 				break
 			}

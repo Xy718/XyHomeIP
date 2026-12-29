@@ -29,7 +29,10 @@ import (
 	"xy-home-ip/internal/singbox"
 )
 
-const DaemonVersion = "1.0.1"
+const (
+	DaemonAppID   = "xyhomeip"
+	DaemonVersion = "1.0.2"
+)
 
 func defaultPhysNICFallback() string {
 	if runtime.GOOS == "windows" {
@@ -214,7 +217,7 @@ func (s *Server) directDNSPatrolLoop() {
 		physNIC := s.lastPhysicalNIC
 		s.mu.Unlock()
 		if physNIC == "" {
-			env := netenv.Detect(21899, 21999, s.userHome)
+			env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 			physNIC = env.PhysicalInterface
 			if physNIC != "" {
 				s.mu.Lock()
@@ -356,7 +359,7 @@ func (s *Server) optimizeAutoTransitAll(ctx context.Context, targetProxyID strin
 	physNIC := s.lastPhysicalNIC
 	s.mu.Unlock()
 	if physNIC == "" {
-		env := netenv.Detect(21899, 21999, s.userHome)
+		env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 		physNIC = env.PhysicalInterface
 		if physNIC != "" {
 			s.mu.Lock()
@@ -863,7 +866,7 @@ func (s *Server) Shutdown() {
 		close(s.stopCh)
 	}
 	if s.privileged || runtime.GOOS == "windows" {
-		if ok, _ := netenv.IsSystemProxyInRange(21899, 21999); ok {
+		if ok, _ := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax); ok {
 			_ = netenv.SetMacOSSystemProxy(false, "", 0)
 		}
 	}
@@ -894,9 +897,9 @@ func (s *Server) ensureCleanKernelPorts(cfg model.AppConfig, dispPort, bridgePor
 	}
 	s.sb.EnsureNoOrphans()
 	reserved := map[int]bool{
-		21899:      true,
-		dispPort:   true,
-		bridgePort: true,
+		model.DefaultControlPort: true,
+		dispPort:                 true,
+		bridgePort:               true,
 	}
 	changed := false
 	newClashPort := cfg.Clash.ListenPort
@@ -952,7 +955,7 @@ func (s *Server) Reconcile() error {
 	wantOwnSysProxy := clashActive && cfg.Clash.SetSystemProxy
 
 	if s.disp.Port() != cfg.DispatcherPort && !singbox.IsLoopbackPortFree(cfg.DispatcherPort) {
-		pickedDisp := singbox.PickFreeLoopbackPort(cfg.DispatcherPort, map[int]bool{21899: true})
+		pickedDisp := singbox.PickFreeLoopbackPort(cfg.DispatcherPort, map[int]bool{model.DefaultControlPort: true})
 		if pickedDisp != cfg.DispatcherPort && pickedDisp > 0 {
 			if updated, uErr := s.store.Update(func(c *model.AppConfig) error {
 				c.DispatcherPort = pickedDisp
@@ -972,12 +975,12 @@ func (s *Server) Reconcile() error {
 				cfg.DispatcherPort,
 				model.ExpandMacOSProxyBypassArgs(bypassEntries)...,
 			)
-		} else if ok, _ := netenv.IsSystemProxyInRange(21899, 21999); ok {
+		} else if ok, _ := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax); ok {
 			_ = netenv.SetMacOSSystemProxy(false, "", 0)
 		}
 	}
 
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		prevNIC := s.lastPhysicalNIC
@@ -1182,6 +1185,7 @@ func (s *Server) handleUI(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handlePing(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,
+		"app":        DaemonAppID,
 		"platform":   runtime.GOOS,
 		"privileged": s.privileged,
 		"pid":        os.Getpid(),
@@ -1265,7 +1269,7 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 	}
 	dispPort := cfg.DispatcherPort
 	if dispPort <= 0 {
-		dispPort = 21900
+		dispPort = model.DefaultDispatcherPort
 	}
 	_, activeCore, activeVer, tbVer, sbVer, _, _, tbAvail, sbAvail := s.engineTelemetry(cfg)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1491,7 +1495,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -1500,7 +1504,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	env.DirectDoHUnreachable = s.dohUnreachable.Load()
 	_, effectiveDirectDNS := singbox.ResolveDirectDNSServer(cfg, env)
-	sysManaged, sysPort := netenv.IsSystemProxyInRange(21899, 21999)
+	sysManaged, sysPort := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax)
 	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
 	tunActive := s.privileged && s.sb.TUNRunning() &&
 		((cfg.Enabled && cfg.TunEnabled && hasEnabledRule(cfg)) ||
@@ -1613,7 +1617,7 @@ func (s *Server) sampleSingBoxConnections(markOnly bool) {
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
 	cnDomains := model.EffectiveCNDomains(cfg.Clash)
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -1775,7 +1779,7 @@ func (s *Server) handleShortPassthrough(host string, proc procmap.ProcessInfo) {
 	}
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -2447,7 +2451,7 @@ func (s *Server) handleAutoTransit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	candidates := s.loadClashCarriers()
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -2935,7 +2939,7 @@ func (s *Server) handleClashToggle(w http.ResponseWriter, r *http.Request) {
 		clashActive := updated.Clash.Enabled && len(updated.Clash.Nodes) > 0
 		if clashActive && updated.Clash.SetSystemProxy {
 			_ = netenv.SetMacOSSystemProxy(true, "127.0.0.1", updated.DispatcherPort)
-		} else if ok, _ := netenv.IsSystemProxyInRange(21899, 21999); ok {
+		} else if ok, _ := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax); ok {
 			_ = netenv.SetMacOSSystemProxy(false, "", 0)
 		}
 	}
@@ -3633,7 +3637,7 @@ func (s *Server) handleClashTest(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	env := netenv.Detect(21899, 21999, s.userHome)
+	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -3743,7 +3747,7 @@ func (s *Server) fetchSubscriptionURL(ctx context.Context, rawURL string) (body,
 				}
 			}
 		}
-		env := netenv.Detect(21899, 21999, s.userHome)
+		env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 		if env.PhysicalInterface != "" {
 			s.mu.Lock()
 			s.lastPhysicalNIC = env.PhysicalInterface

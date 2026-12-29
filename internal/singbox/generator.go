@@ -149,7 +149,7 @@ func NewManagerWithHint(binPath, hintBinPath, workDir string, privileged bool) *
 		workDir:        workDir,
 		cfgPath:        filepath.Join(workDir, "sing-box-runtime.json"),
 		logPath:        filepath.Join(workDir, "sing-box.log"),
-		clashAPIPort:   21903,
+		clashAPIPort:   model.DefaultClashAPIPort,
 		clashAPISecret: hex.EncodeToString(secBuf),
 		clashHTTPClient: &http.Client{
 			Transport: &http.Transport{
@@ -179,13 +179,13 @@ func IsLoopbackPortFree(port int) bool {
 	return true
 }
 
-// PickFreeLoopbackPort returns preferred if free and not in reserved; otherwise picks an available port in 21920..21996 (fallback 22900..22990).
+// PickFreeLoopbackPort returns preferred if free and not in reserved; otherwise picks an available port in 22920..22996 (fallback 23900..23990).
 func PickFreeLoopbackPort(preferred int, reserved map[int]bool) int {
 	if preferred > 0 && !reserved[preferred] && IsLoopbackPortFree(preferred) {
 		reserved[preferred] = true
 		return preferred
 	}
-	for _, rng := range [][2]int{{21920, 21996}, {22900, 22990}} {
+	for _, rng := range [][2]int{{22920, 22996}, {23900, 23990}} {
 		for p := rng[0]; p <= rng[1]; p++ {
 			if !reserved[p] && IsLoopbackPortFree(p) {
 				reserved[p] = true
@@ -204,7 +204,7 @@ func pickFreeLoopbackPortPair(preferred int, reserved map[int]bool) int {
 		reserved[preferred+1] = true
 		return preferred
 	}
-	for _, rng := range [][2]int{{21920, 21995}, {22900, 22989}} {
+	for _, rng := range [][2]int{{22920, 22995}, {23900, 23989}} {
 		for p := rng[0]; p <= rng[1]; p++ {
 			if !reserved[p] && !reserved[p+1] && IsLoopbackPortFree(p) && IsLoopbackPortFree(p+1) {
 				reserved[p] = true
@@ -2841,9 +2841,9 @@ func (m *Manager) Apply(cfg model.AppConfig, env netenv.EnvironmentSnapshot, sni
 	}
 
 	reserved := map[int]bool{
-		21899:              true,
-		cfg.DispatcherPort: true,
-		sniBridgePort:      true,
+		model.DefaultControlPort: true,
+		cfg.DispatcherPort:       true,
+		sniBridgePort:            true,
 	}
 	if cfg.Clash.ListenPort > 0 {
 		reserved[cfg.Clash.ListenPort] = true
@@ -3301,7 +3301,7 @@ func FallbackPhysicalInterface(physNIC string) string {
 		return trimmed
 	}
 	if runtime.GOOS == "windows" {
-		if detected := strings.TrimSpace(netenv.Detect(21899, 21999, "").PhysicalInterface); detected != "" {
+		if detected := strings.TrimSpace(netenv.Detect(model.OwnPortMin, model.OwnPortMax, "").PhysicalInterface); detected != "" {
 			if ifi, err := net.InterfaceByName(detected); err == nil && ifi != nil && (ifi.Flags&net.FlagUp) != 0 {
 				return detected
 			}

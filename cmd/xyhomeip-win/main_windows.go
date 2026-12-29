@@ -21,11 +21,12 @@ import (
 
 	"github.com/jchv/go-webview2/pkg/edge"
 
+	"xy-home-ip/internal/model"
 	"xy-home-ip/internal/netenv"
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.1"
+var appVersion = "1.0.2"
 
 const (
 	wmDestroy        = 0x0002
@@ -401,13 +402,13 @@ func cleanupOrRecoverOldFiles(dir string) {
 }
 
 func readTokenAndAddr(configDir string) (token, listenAddr string) {
-	listenAddr = "127.0.0.1:21899"
+	listenAddr = model.DefaultListenAddr
 	if b, err := os.ReadFile(filepath.Join(configDir, "config.json")); err == nil {
 		var cfg struct {
 			ListenAddr string `json:"listen_addr"`
 		}
-		if json.Unmarshal(b, &cfg) == nil && strings.TrimSpace(cfg.ListenAddr) != "" {
-			listenAddr = strings.TrimSpace(cfg.ListenAddr)
+		if json.Unmarshal(b, &cfg) == nil {
+			listenAddr = model.NormalizeListenAddr(cfg.ListenAddr)
 		}
 	}
 	if b, err := os.ReadFile(filepath.Join(configDir, "api.token")); err == nil {
@@ -430,13 +431,42 @@ func pingDaemon(listenAddr string) (ok bool, priv bool) {
 		return false, false
 	}
 	var res struct {
-		OK         bool `json:"ok"`
-		Privileged bool `json:"privileged"`
+		OK         bool   `json:"ok"`
+		App        string `json:"app"`
+		Privileged bool   `json:"privileged"`
 	}
 	if json.NewDecoder(resp.Body).Decode(&res) != nil {
 		return false, false
 	}
-	return res.OK, res.Privileged
+	if !res.OK || res.App != "xyhomeip" {
+		return false, false
+	}
+	return true, res.Privileged
+}
+
+// shutdownLegacyPortDaemonIfOwned asks an older XyHomeIP v1.0.0/v1.0.1 daemon still bound to
+// 127.0.0.1:21899 to shut down cleanly using XyHomeIP's own API token. Any third-party service
+// (such as MyHomeIP) rejects X-XyHomeIP-Token with 401 and remains completely untouched.
+func shutdownLegacyPortDaemonIfOwned(tok string) {
+	if strings.TrimSpace(tok) == "" {
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, "http://127.0.0.1:21899/api/daemon/shutdown", nil)
+	if err != nil {
+		return
+	}
+	req.Header.Set("X-XyHomeIP-Token", tok)
+	cl := &http.Client{
+		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		Timeout:   450 * time.Millisecond,
+	}
+	if resp, dErr := cl.Do(req); dErr == nil {
+		ok := resp.StatusCode == http.StatusOK
+		_ = resp.Body.Close()
+		if ok {
+			time.Sleep(250 * time.Millisecond)
+		}
+	}
 }
 
 func readLastDaemonLogLine(configDir string) string {
@@ -476,7 +506,8 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 		return false
 	}
 	cleanupOrRecoverOldFiles(st.exeDir)
-	_, st.listenAddr = readTokenAndAddr(st.configDir)
+	var tok string
+	tok, st.listenAddr = readTokenAndAddr(st.configDir)
 	if ok, priv := pingDaemon(st.listenAddr); ok {
 		st.daemonPrivileged.Store(priv)
 		return true
@@ -484,6 +515,7 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 	if st.quitting.Load() || (!allowDuringSwitch && st.switchingPriv.Load()) {
 		return false
 	}
+	shutdownLegacyPortDaemonIfOwned(tok)
 
 	daemonExe := filepath.Join(st.exeDir, "xyhomeipd.exe")
 	if _, err := os.Stat(daemonExe); err != nil {
@@ -750,7 +782,7 @@ func (st *trayAppState) buildOfflineRecoveryHTML() string {
 	_, statErr := os.Stat(daemonPath)
 	missingDaemon := statErr != nil
 	reasonTitle := "本地后台服务未能启动"
-	reasonDesc := "本地守护服务 (127.0.0.1:21899) 暂未响应，您可以点击下方按钮重新尝试拉起服务。"
+	reasonDesc := "本地守护服务 (127.0.0.1:22899) 暂未响应，您可以点击下方按钮重新尝试拉起服务。"
 	if missingDaemon {
 		reasonTitle = "未找到后台核心程序 xyhomeipd.exe"
 		reasonDesc = "该文件可能在刚才更新时被火绒或其他安全软件误判拦截并移入隔离区。请先将下方安装目录加入火绒「信任区」（并在火绒隔离区恢复文件，或直接重新运行最新 setup.exe 安装包覆盖修复，原有订阅与节点配置均完好保留）。"
@@ -1249,7 +1281,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 				defer procCloseHandle.Call(uintptr(sei.hProcess))
 			}
 
-			// Proactively ask the current unprivileged daemon (using desktop user's exact token) to release :21899 immediately
+			// Proactively ask the current unprivileged daemon (using desktop user's exact token) to release :22899 immediately
 			if tok != "" {
 				go func(oldAddr, oldTok string) {
 					req, reqErr := http.NewRequest(http.MethodPost, "http://"+oldAddr+"/api/daemon/shutdown", nil)
@@ -1456,28 +1488,28 @@ type trayLiveState struct {
 func (st *trayAppState) fetchTrayStateFast() (trayLiveState, bool) {
 	tok, addr := readTokenAndAddr(st.configDir)
 	if tok == "" || addr == "" {
-		return trayLiveState{DispatcherPort: 21900, ClashMode: "rule", SetSystemProxy: true}, false
+		return trayLiveState{DispatcherPort: model.DefaultDispatcherPort, ClashMode: "rule", SetSystemProxy: true}, false
 	}
 	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/api/tray-state", nil)
 	if err != nil {
-		return trayLiveState{DispatcherPort: 21900, ClashMode: "rule", SetSystemProxy: true}, false
+		return trayLiveState{DispatcherPort: model.DefaultDispatcherPort, ClashMode: "rule", SetSystemProxy: true}, false
 	}
 	req.Header.Set("X-XyHomeIP-Token", tok)
 	cl := &http.Client{Timeout: 350 * time.Millisecond}
 	resp, err := cl.Do(req)
 	if err != nil {
-		return trayLiveState{DispatcherPort: 21900, ClashMode: "rule", SetSystemProxy: true}, false
+		return trayLiveState{DispatcherPort: model.DefaultDispatcherPort, ClashMode: "rule", SetSystemProxy: true}, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return trayLiveState{DispatcherPort: 21900, ClashMode: "rule", SetSystemProxy: true}, false
+		return trayLiveState{DispatcherPort: model.DefaultDispatcherPort, ClashMode: "rule", SetSystemProxy: true}, false
 	}
 	var out trayLiveState
 	if json.NewDecoder(resp.Body).Decode(&out) != nil || !out.OK {
-		return trayLiveState{DispatcherPort: 21900, ClashMode: "rule", SetSystemProxy: true}, false
+		return trayLiveState{DispatcherPort: model.DefaultDispatcherPort, ClashMode: "rule", SetSystemProxy: true}, false
 	}
 	if out.DispatcherPort <= 0 {
-		out.DispatcherPort = 21900
+		out.DispatcherPort = model.DefaultDispatcherPort
 	}
 	if out.ClashMode == "" {
 		out.ClashMode = "rule"
@@ -1943,7 +1975,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		case cmdCoreSingBox:
 			app.postDaemonActionAsync("/api/settings", map[string]any{"engine_core": "sing-box"})
 		case cmdCopyProxyCmd:
-			port := 21900
+			port := model.DefaultDispatcherPort
 			if live, ok := app.fetchTrayStateFast(); ok && live.DispatcherPort > 0 {
 				port = live.DispatcherPort
 			}
@@ -2172,7 +2204,7 @@ func main() {
 		exeDir:     exeDir,
 		configDir:  configDir,
 		userHome:   userHome,
-		listenAddr: "127.0.0.1:21899",
+		listenAddr: model.DefaultListenAddr,
 	}
 
 	daemonReady := app.ensureDaemonRunning()

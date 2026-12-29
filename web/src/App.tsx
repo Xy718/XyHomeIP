@@ -3693,7 +3693,7 @@ export default function App() {
                 {(() => {
                   const sysProxyWant = clash?.set_system_proxy ?? true;
                   const sysProxyActive = Boolean(status?.system_proxy_managed);
-                  const sysPort = status?.system_proxy_port || status?.config.dispatcher_port || 21900;
+                  const sysPort = status?.system_proxy_port || status?.config.dispatcher_port || 22900;
                   const sysHoverDesc = hasSysProxyIssue
                     ? sysProxyWarnings.map((w) => w.message).join("\n")
                     : undefined;
@@ -6579,12 +6579,12 @@ export default function App() {
                         <span className="text-muted-foreground">分流总端口</span>
                         <div className="flex items-center gap-1.5">
                           <code className="font-mono font-medium select-text">
-                            127.0.0.1:{status?.config.dispatcher_port || 21900}
+                            127.0.0.1:{status?.config.dispatcher_port || 22900}
                           </code>
                           <button
                             type="button"
                             onClick={() => {
-                              const p = status?.config.dispatcher_port || 21900;
+                              const p = status?.config.dispatcher_port || 22900;
                               copyText(
                                 isWindows
                                   ? `$env:HTTPS_PROXY="http://127.0.0.1:${p}"; $env:HTTP_PROXY="http://127.0.0.1:${p}"; $env:ALL_PROXY="socks5://127.0.0.1:${p}"`
@@ -6604,13 +6604,13 @@ export default function App() {
                         <span className="text-muted-foreground">常规代理端口</span>
                         <div className="flex items-center gap-1.5">
                           <code className="font-mono font-medium select-text">
-                            127.0.0.1:{clash?.listen_port || 21901}
+                            127.0.0.1:{clash?.listen_port || 22902}
                           </code>
                           <button
                             type="button"
                             onClick={() =>
                               copyText(
-                                `http://127.0.0.1:${clash?.listen_port || 21901}`,
+                                `http://127.0.0.1:${clash?.listen_port || 22902}`,
                                 "常规代理地址"
                               )
                             }

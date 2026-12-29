@@ -76,7 +76,7 @@ EOF
     while IFS= read -r svc; do
       [[ -z "$svc" || "$svc" == \** || "$svc" == An\ asterisk* ]] && continue
       web_info="$(/usr/sbin/networksetup -getwebproxy "$svc" 2>/dev/null || true)"
-      if echo "$web_info" | grep -q "Enabled: Yes" && echo "$web_info" | grep -q "Server: 127.0.0.1" && echo "$web_info" | grep -Eq "Port: 2190[0-2]"; then
+      if echo "$web_info" | grep -q "Enabled: Yes" && echo "$web_info" | grep -q "Server: 127.0.0.1" && echo "$web_info" | grep -Eq "Port: 229[0-9]{2}"; then
         /usr/sbin/networksetup -setwebproxystate "$svc" off >/dev/null 2>&1 || true
         /usr/sbin/networksetup -setsecurewebproxystate "$svc" off >/dev/null 2>&1 || true
         /usr/sbin/networksetup -setsocksfirewallproxystate "$svc" off >/dev/null 2>&1 || true

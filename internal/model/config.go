@@ -18,6 +18,18 @@ import (
 )
 
 const (
+	DefaultListenAddr      = "127.0.0.1:22899"
+	DefaultControlPort     = 22899
+	DefaultDispatcherPort  = 22900
+	DefaultClashListenPort = 22902
+	DefaultClashAPIPort    = 22903
+	DefaultNextLocalPort   = 22911
+	OwnPortMin             = 22899
+	OwnPortMax             = 22999
+
+	legacyCollidingPortMin = 21899
+	legacyCollidingPortMax = 21999
+
 	TransitModeAuto   = "auto"   // Smart periodic 2-hop optimizer: picks lowest-latency Clash node to each residential proxy
 	TransitModeClash  = "clash"  // Default: dynamically follow current Clash ("常规代理") active node
 	TransitModeDirect = "direct" // Dial residential proxy directly via physical NIC without transit
@@ -61,7 +73,7 @@ type ResidentialProxy struct {
 	AutoTransitNodeName  string `json:"auto_transit_node_name,omitempty"`
 	AutoTransitLatencyMs int64  `json:"auto_transit_latency_ms,omitempty"`
 	AutoTransitCheckedAt string `json:"auto_transit_checked_at,omitempty"`
-	LocalPort            int    `json:"local_port"` // Dedicated local mixed port (21911+)
+	LocalPort            int    `json:"local_port"` // Dedicated local mixed port (22911+)
 	LastExitIP           string `json:"last_exit_ip,omitempty"`
 	LastCountry          string `json:"last_country,omitempty"`
 	LastColo             string `json:"last_colo,omitempty"`
@@ -555,13 +567,33 @@ func (s *Store) initToken() error {
 	return nil
 }
 
+// IsLegacyCollidingPort reports whether port falls inside the legacy 21899..21999 range shared by MyHomeIP.
+func IsLegacyCollidingPort(port int) bool {
+	return port >= legacyCollidingPortMin && port <= legacyCollidingPortMax
+}
+
+// NormalizeListenAddr normalizes a persisted daemon listen_addr, migrating empty or legacy
+// 21899 bindings onto XyHomeIP's dedicated 127.0.0.1:22899 control address.
+func NormalizeListenAddr(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return DefaultListenAddr
+	}
+	if h, pStr, err := net.SplitHostPort(s); err == nil && pStr == "21899" {
+		if h == "" || h == "127.0.0.1" || strings.EqualFold(h, "localhost") {
+			return DefaultListenAddr
+		}
+	}
+	return s
+}
+
 func DefaultConfig() AppConfig {
 	return AppConfig{
 		Enabled:                true,
 		TunEnabled:             true,
-		ListenAddr:             "127.0.0.1:21899",
-		DispatcherPort:         21900,
-		NextLocalPort:          21911,
+		ListenAddr:             DefaultListenAddr,
+		DispatcherPort:         DefaultDispatcherPort,
+		NextLocalPort:          DefaultNextLocalPort,
 		ResidentialTransitMode: TransitModeClash,
 		AutoTransitIntervalMin: DefaultAutoTransitIntervalMin,
 		Proxies:                []ResidentialProxy{},
@@ -587,14 +619,15 @@ func (s *Store) load() error {
 	if err := json.Unmarshal(b, &cfg); err != nil {
 		return err
 	}
-	if cfg.ListenAddr == "" {
-		cfg.ListenAddr = "127.0.0.1:21899"
+	cfg.ListenAddr = NormalizeListenAddr(cfg.ListenAddr)
+	if cfg.DispatcherPort <= 0 || IsLegacyCollidingPort(cfg.DispatcherPort) {
+		cfg.DispatcherPort = DefaultDispatcherPort
 	}
-	if cfg.DispatcherPort == 0 {
-		cfg.DispatcherPort = 21900
+	if cfg.NextLocalPort < DefaultNextLocalPort {
+		cfg.NextLocalPort = DefaultNextLocalPort
 	}
-	if cfg.NextLocalPort < 21911 {
-		cfg.NextLocalPort = 21911
+	if IsLegacyCollidingPort(cfg.Clash.ListenPort) {
+		cfg.Clash.ListenPort = DefaultClashListenPort
 	}
 	NormalizeClashConfig(&cfg.Clash)
 	used := map[int]bool{
@@ -602,11 +635,11 @@ func (s *Store) load() error {
 		cfg.DispatcherPort + 1:   true,
 		cfg.Clash.ListenPort:     true,
 		cfg.Clash.ListenPort + 1: true,
-		21899:                    true,
+		DefaultControlPort:       true,
 	}
 	for i := range cfg.Proxies {
 		NormalizeProxyTransit(&cfg.Proxies[i])
-		if cfg.Proxies[i].LocalPort < 21911 || used[cfg.Proxies[i].LocalPort] {
+		if cfg.Proxies[i].LocalPort < DefaultNextLocalPort || used[cfg.Proxies[i].LocalPort] {
 			for used[cfg.NextLocalPort] {
 				cfg.NextLocalPort++
 			}
@@ -1120,16 +1153,20 @@ func (s *Store) Update(fn func(cfg *AppConfig) error) (AppConfig, error) {
 	if err := fn(&s.cfg); err != nil {
 		return AppConfig{}, err
 	}
+	s.cfg.ListenAddr = NormalizeListenAddr(s.cfg.ListenAddr)
+	if s.cfg.NextLocalPort < DefaultNextLocalPort {
+		s.cfg.NextLocalPort = DefaultNextLocalPort
+	}
 	NormalizeClashConfig(&s.cfg.Clash)
 	used := map[int]bool{
 		s.cfg.DispatcherPort:       true,
 		s.cfg.DispatcherPort + 1:   true,
 		s.cfg.Clash.ListenPort:     true,
 		s.cfg.Clash.ListenPort + 1: true,
-		21899:                      true,
+		DefaultControlPort:         true,
 	}
 	for i := range s.cfg.Proxies {
-		if s.cfg.Proxies[i].LocalPort >= 21911 && !used[s.cfg.Proxies[i].LocalPort] {
+		if s.cfg.Proxies[i].LocalPort >= DefaultNextLocalPort && !used[s.cfg.Proxies[i].LocalPort] {
 			used[s.cfg.Proxies[i].LocalPort] = true
 			continue
 		}

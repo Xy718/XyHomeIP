@@ -71,8 +71,31 @@
     return [tok stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
 }
 
+- (NSString *)daemonBaseURL {
+    NSString *listenAddr = @"127.0.0.1:22899";
+    NSString *cfgPath = [[self configDirPath] stringByAppendingPathComponent:@"config.json"];
+    NSData *data = [NSData dataWithContentsOfFile:cfgPath];
+    if (data.length > 0) {
+        id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if ([parsed isKindOfClass:[NSDictionary class]]) {
+            NSString *raw = [(NSDictionary *)parsed objectForKey:@"listen_addr"];
+            if ([raw isKindOfClass:[NSString class]]) {
+                NSString *trimmed = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (trimmed.length > 0 &&
+                    ![trimmed isEqualToString:@"127.0.0.1:21899"] &&
+                    ![trimmed isEqualToString:@"localhost:21899"] &&
+                    ![trimmed isEqualToString:@":21899"]) {
+                    listenAddr = trimmed;
+                }
+            }
+        }
+    }
+    return [@"http://" stringByAppendingString:listenAddr];
+}
+
 - (NSDictionary *)pingDaemonInfoSync {
-    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:21899/api/ping"];
+    NSString *pingURL = [[self daemonBaseURL] stringByAppendingString:@"/api/ping"];
+    NSURL *url = [NSURL URLWithString:pingURL];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:0.8];
@@ -83,9 +106,11 @@
         if (!err && http.statusCode == 200 && data.length > 0) {
             id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
             if ([parsed isKindOfClass:[NSDictionary class]]) {
-                info = (NSDictionary *)parsed;
-            } else {
-                info = @{@"ok": @YES};
+                NSDictionary *dict = (NSDictionary *)parsed;
+                NSString *appID = [dict[@"app"] isKindOfClass:[NSString class]] ? dict[@"app"] : @"";
+                if ([dict[@"ok"] boolValue] && [appID isEqualToString:@"xyhomeip"]) {
+                    info = dict;
+                }
             }
         }
         dispatch_semaphore_signal(sem);
@@ -98,10 +123,10 @@
     return [self pingDaemonInfoSync] != nil;
 }
 
-- (BOOL)triggerSilentDaemonReloadSync {
+- (BOOL)triggerDaemonReloadAtBaseURLSync:(NSString *)baseURL {
     NSString *tok = [self readAPIToken];
-    if (tok.length == 0) return NO;
-    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:21899/api/daemon/reload"];
+    if (tok.length == 0 || baseURL.length == 0) return NO;
+    NSURL *url = [NSURL URLWithString:[baseURL stringByAppendingString:@"/api/daemon/reload"]];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:1.5];
@@ -120,18 +145,50 @@
     }] resume];
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)));
     if (!ok) return NO;
-    for (int i = 0; i < 15; i++) {
+    for (int i = 0; i < 20; i++) {
         usleep(150000);
         if ([self pingDaemonSync]) return YES;
     }
     return NO;
 }
 
+- (BOOL)triggerSilentDaemonReloadSync {
+    return [self triggerDaemonReloadAtBaseURLSync:[self daemonBaseURL]];
+}
+
+- (void)shutdownLegacyPortDaemonIfOwnedSync {
+    NSString *tok = [self readAPIToken];
+    if (tok.length == 0) return;
+    NSURL *url = [NSURL URLWithString:@"http://127.0.0.1:21899/api/daemon/shutdown"];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                   timeoutInterval:0.6];
+    req.HTTPMethod = @"POST";
+    [req setValue:tok forHTTPHeaderField:@"X-XyHomeIP-Token"];
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block BOOL ok = NO;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        NSHTTPURLResponse *http = (NSHTTPURLResponse *)resp;
+        if (!err && http.statusCode == 200) {
+            ok = YES;
+        }
+        dispatch_semaphore_signal(sem);
+    }] resume];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(700 * NSEC_PER_MSEC)));
+    if (ok) {
+        usleep(250000);
+    }
+}
+
 - (void)ensureDaemonRunning {
-    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.1";
+    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.2";
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
+        // If upgrading from v1.0.0/v1.0.1 where com.xyhomeip.daemon is still bound to 21899, reload it onto 22899 using our X-XyHomeIP-Token
+        if ([self triggerDaemonReloadAtBaseURLSync:@"http://127.0.0.1:21899"]) {
+            ping = [self pingDaemonInfoSync];
+        }
         // Wait briefly if LaunchDaemon is mid-restart (e.g. right after an auto-update swap)
         for (int i = 0; i < 25 && !ping; i++) {
             usleep(150000);
@@ -155,6 +212,7 @@
     if (self.userDaemonTask && self.userDaemonTask.isRunning) {
         return;
     }
+    [self shutdownLegacyPortDaemonIfOwnedSync];
     NSString *macOSDir = [[[NSBundle mainBundle] executablePath] stringByDeletingLastPathComponent];
     NSString *xyhomeipdPath = [macOSDir stringByAppendingPathComponent:@"xyhomeipd"];
     NSString *singboxPath = [macOSDir stringByAppendingPathComponent:@"sing-box"];
@@ -294,9 +352,7 @@
     self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [self.window.contentView addSubview:self.webView];
 
-    [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:21899/"]
-                                               cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                           timeoutInterval:5.0]];
+    [self reloadWebView];
     if (!silentLaunch) {
         [self showWindow];
     }
@@ -321,7 +377,7 @@
 - (void)postDaemonJSON:(NSString *)apiPath bodyObj:(NSDictionary *)bodyObj {
     NSString *tok = [self readAPIToken];
     if (tok.length == 0) return;
-    NSString *urlStr = [@"http://127.0.0.1:21899" stringByAppendingString:apiPath];
+    NSString *urlStr = [[self daemonBaseURL] stringByAppendingString:apiPath];
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:4.0];
@@ -340,7 +396,8 @@
 - (NSDictionary *)fetchTrayStateSync {
     NSString *tok = [self readAPIToken];
     if (tok.length == 0) return nil;
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:21899/api/tray-state"]
+    NSString *trayURL = [[self daemonBaseURL] stringByAppendingString:@"/api/tray-state"];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:trayURL]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:0.35];
     [req setValue:tok forHTTPHeaderField:@"X-XyHomeIP-Token"];
@@ -401,8 +458,8 @@
 }
 
 - (void)trayCopyShellProxyCmd:(NSMenuItem *)sender {
-    NSInteger port = [sender.representedObject respondsToSelector:@selector(integerValue)] ? [sender.representedObject integerValue] : 21900;
-    if (port <= 0) port = 21900;
+    NSInteger port = [sender.representedObject respondsToSelector:@selector(integerValue)] ? [sender.representedObject integerValue] : 22900;
+    if (port <= 0) port = 22900;
     NSString *cmd = [NSString stringWithFormat:@"export https_proxy=http://127.0.0.1:%ld http_proxy=http://127.0.0.1:%ld all_proxy=socks5://127.0.0.1:%ld", (long)port, (long)port, (long)port];
     NSPasteboard *pb = [NSPasteboard generalPasteboard];
     [pb clearContents];
@@ -425,7 +482,7 @@
         NSString *activeNode = [st[@"clash_active_node"] isKindOfClass:[NSString class]] ? st[@"clash_active_node"] : @"";
         BOOL resEnabled = [st[@"res_enabled"] boolValue];
         NSInteger seriesCount = [st[@"enabled_series_count"] respondsToSelector:@selector(integerValue)] ? [st[@"enabled_series_count"] integerValue] : 0;
-        NSInteger dispPort = [st[@"dispatcher_port"] respondsToSelector:@selector(integerValue)] ? [st[@"dispatcher_port"] integerValue] : 21900;
+        NSInteger dispPort = [st[@"dispatcher_port"] respondsToSelector:@selector(integerValue)] ? [st[@"dispatcher_port"] integerValue] : 22900;
         NSString *engineCore = [st[@"engine_core"] isKindOfClass:[NSString class]] ? st[@"engine_core"] : @"traffic-box";
         NSString *tbVer = [st[@"traffic_box_version"] isKindOfClass:[NSString class]] ? st[@"traffic_box_version"] : @"";
         NSString *sbVer = [st[@"sing_box_version"] isKindOfClass:[NSString class]] ? st[@"sing_box_version"] : @"";
@@ -628,6 +685,10 @@
         [[WKWebsiteDataStore defaultDataStore] removeDataOfTypes:cacheTypes
                                                    modifiedSince:[NSDate distantPast]
                                                completionHandler:^{}];
+    } else if ([action isEqualToString:@"retryDaemon"]) {
+        [self ensureDaemonRunning];
+        [self injectTokenScriptIntoController:self.webView.configuration.userContentController];
+        [self reloadWebView];
     }
 }
 
@@ -685,9 +746,7 @@
                 : (errStr.length > 0 ? errStr : @"授权取消或执行失败");
             NSString *escMsg = [[msg stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
                                 stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
-            [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:21899/"]
-                                                       cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                   timeoutInterval:5.0]];
+            [self reloadWebView];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 NSString *js = [NSString stringWithFormat:@"if(window.__onPrivilegeResult){window.__onPrivilegeResult(%@, \"%@\", \"%@\");}",
                                 ok ? @"true" : @"false", escMsg, tok];
@@ -698,9 +757,24 @@
 }
 
 - (void)reloadWebView {
-    [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:21899/"]
-                                               cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                           timeoutInterval:5.0]];
+    if (![self pingDaemonSync]) {
+        [self ensureDaemonRunning];
+    }
+    if ([self pingDaemonSync]) {
+        NSString *panelURL = [[self daemonBaseURL] stringByAppendingString:@"/"];
+        [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:panelURL]
+                                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                               timeoutInterval:5.0]];
+        return;
+    }
+    NSString *html = @"<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>XyHomeIP</title>"
+        "<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#fafafa;color:#18181b;height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}"
+        ".card{max-width:460px;width:100%;background:#fff;border:1px solid #e4e4e7;border-radius:14px;padding:24px}"
+        "h2{font-size:15px;font-weight:600;margin-bottom:8px}p{font-size:12.5px;line-height:1.6;color:#52525b;margin-bottom:16px}"
+        "button{height:34px;padding:0 14px;border-radius:8px;font-size:12.5px;font-weight:500;cursor:pointer;border:1px solid #18181b;background:#18181b;color:#fff}</style></head>"
+        "<body><div class=\"card\"><h2>本地守护服务暂未响应</h2><p>未能连接到 XyHomeIP 本地守护进程 (127.0.0.1:22899)。</p>"
+        "<button onclick=\"window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.nativeBridge&&window.webkit.messageHandlers.nativeBridge.postMessage({action:'retryDaemon'})\">重新检测并连接</button></div></body></html>";
+    [self.webView loadHTMLString:html baseURL:nil];
 }
 
 - (void)installMainMenuForShortcuts {

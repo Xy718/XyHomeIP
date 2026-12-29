@@ -895,7 +895,7 @@ func parseWindowsProxyServerToken(raw string) (httpHost string, httpPort int, so
 	if s == "" {
 		return "", 0, "", 0
 	}
-	// Format A: "127.0.0.1:21900" (applies to HTTP, HTTPS, and SOCKS)
+	// Format A: "127.0.0.1:22900" (applies to HTTP, HTTPS, and SOCKS)
 	if !strings.Contains(s, "=") && !strings.Contains(s, ";") {
 		if h, pStr, err := net.SplitHostPort(s); err == nil {
 			if p, pErr := strconv.Atoi(pStr); pErr == nil && p > 0 {
@@ -972,7 +972,7 @@ func setSystemProxyOS(enable bool, host string, port int, customBypass ...string
 		host = "127.0.0.1"
 	}
 	if !enable {
-		inRange, _ := isSystemProxyInRangeOS(21899, 21999)
+		inRange, _ := isSystemProxyInRangeOS(22899, 22999)
 		if !inRange {
 			return nil
 		}

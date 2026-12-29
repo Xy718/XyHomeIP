@@ -70,7 +70,7 @@ func TestExpandAllowedExecutablesAndLUID(t *testing.T) {
 		t.Fatalf("expected expandAllowedExecutables to discover %s, got %v", fakeExe, got)
 	}
 
-	env := Detect(21899, 21999, "")
+	env := Detect(22899, 22999, "")
 	if env.PhysicalInterface != "" {
 		if ifi, err := net.InterfaceByName(env.PhysicalInterface); err == nil && ifi != nil && ifi.Index > 0 {
 			luid, lErr := interfaceIndexToLUID(ifi.Index)

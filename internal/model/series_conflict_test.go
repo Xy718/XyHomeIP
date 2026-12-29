@@ -193,3 +193,52 @@ func TestDeduplicateRedundantSeriesOnLoad(t *testing.T) {
 		t.Fatalf("expected merged domains len=3, got %+v", snap.Series[0].Domains)
 	}
 }
+
+func TestIsolatedPortDefaultsAndLegacyMigration(t *testing.T) {
+	def := DefaultConfig()
+	if def.ListenAddr != "127.0.0.1:22899" || def.DispatcherPort != 22900 || def.NextLocalPort != 22911 || def.Clash.ListenPort != 22902 {
+		t.Fatalf("unexpected DefaultConfig ports: listen=%q disp=%d next=%d clash=%d",
+			def.ListenAddr, def.DispatcherPort, def.NextLocalPort, def.Clash.ListenPort)
+	}
+
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	legacyJSON := `{
+  "enabled": true,
+  "tun_enabled": true,
+  "listen_addr": "127.0.0.1:21899",
+  "dispatcher_port": 21900,
+  "next_local_port": 21912,
+  "proxies": [
+    {"id": "res_1", "name": "US-1", "protocol": "socks5", "server": "198.51.100.10", "port": 1080, "local_port": 21911}
+  ],
+  "clash": {
+    "enabled": true,
+    "mode": "rule",
+    "listen_port": 21902,
+    "set_system_proxy": false
+  }
+}`
+	if err := os.WriteFile(cfgPath, []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewStore(dir)
+	if err != nil {
+		t.Fatalf("NewStore migration failed: %v", err)
+	}
+	snap := store.Snapshot()
+	if snap.ListenAddr != "127.0.0.1:22899" {
+		t.Fatalf("expected legacy listen_addr 127.0.0.1:21899 to migrate to 127.0.0.1:22899, got %q", snap.ListenAddr)
+	}
+	if snap.DispatcherPort != 22900 {
+		t.Fatalf("expected legacy dispatcher_port 21900 to migrate to 22900, got %d", snap.DispatcherPort)
+	}
+	if snap.Clash.ListenPort != 22902 || snap.Clash.SetSystemProxy != false {
+		t.Fatalf("expected legacy clash.listen_port 21902 -> 22902 while preserving set_system_proxy=false, got port=%d sysProxy=%v",
+			snap.Clash.ListenPort, snap.Clash.SetSystemProxy)
+	}
+	if len(snap.Proxies) != 1 || snap.Proxies[0].LocalPort != 22911 || snap.NextLocalPort != 22912 {
+		t.Fatalf("expected legacy proxy local_port 21911 -> 22911 and next_local_port=22912, got proxies=%+v next=%d",
+			snap.Proxies, snap.NextLocalPort)
+	}
+}
