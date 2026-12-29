@@ -173,12 +173,18 @@ jobs:
           set -euo pipefail
           VERSION="${{ steps.ver.outputs.version }}"
           TAG="${{ steps.ver.outputs.tag }}"
-          NOTES_FILE="$(mktemp)"
-          cat <<'EOF' > "$NOTES_FILE"
-          ### XyHomeIP ${TAG} 双平台正式发布（内置 `traffic-box v1.0.7` 与 `sing-box v1.13.19`）
+          if [[ "${{ github.event_name }}" == "push" ]] && \
+             [[ "$(gh release view "$TAG" --json assets -q '.assets | length' 2>/dev/null || echo 0)" -ge 5 ]]; then
+            echo "Release $TAG already contains all 5 dual-platform assets; preserving existing release."
+            exit 0
+          fi
 
-          - **双内核住宅 IP 与全局 TUN 分流客户端**：完整支持纯 Rust 零 GC 内核 `traffic-box` 与 `sing-box` 热切换、双跳家宽智能优选、IP 纯净度体检、强制直连应用/域名豁免以及企业多路由 VPN 共存。
-          - **独立品牌标识与在线自动更新**：内置全新 `XyHomeIP` 图标与原生系统托盘壳层，默认绑定公开更新源 `Xy718/XyHomeIP`，支持单飞串行轮询与单调进度校验的一键平滑升级。
+          NOTES_FILE="$(mktemp)"
+          cat <<EOF > "$NOTES_FILE"
+          ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.7\` 与 \`sing-box v1.13.19\`）
+
+          - **双内核住宅 IP 与全局 TUN 分流客户端**：完整支持纯 Rust 零 GC 内核 \`traffic-box\` 与 \`sing-box\` 热切换、双跳家宽智能优选、IP 纯净度体检、强制直连应用/域名豁免以及企业多路由 VPN 共存。
+          - **独立品牌标识与在线自动更新**：内置全新 \`XyHomeIP\` 图标与原生系统托盘壳层，默认绑定公开更新源 \`Xy718/XyHomeIP\`，支持单飞串行轮询与单调进度校验的一键平滑升级。
           EOF
 
           ASSETS=(

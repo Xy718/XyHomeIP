@@ -3311,11 +3311,38 @@ export default function App() {
             hasMacNativeShell ? "pt-10 pb-4" : "h-12 mb-1.5"
           }`}
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-950 text-sky-400 shadow-sm ring-1 ring-sky-400/25 dark:bg-sky-500/15 dark:text-sky-300">
-            <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <polygon points="12 2.4 20.3 7.2 20.3 16.8 12 21.6 3.7 16.8 3.7 7.2" className="text-white/95 dark:text-sky-200" />
-              <path d="M8.5 8.5l7 7M15.5 8.5l-7 7" className="text-sky-400 dark:text-sky-300" />
-              <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" className="text-white" />
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[7px] shadow-sm">
+            <svg viewBox="0 0 56 56" className="h-full w-full">
+              <defs>
+                <linearGradient id="brandBgC6" x1="0.1" y1="0.05" x2="0.9" y2="0.95">
+                  <stop offset="0%" stopColor="#3730A3" />
+                  <stop offset="50%" stopColor="#1D4ED8" />
+                  <stop offset="100%" stopColor="#0284C7" />
+                </linearGradient>
+                <linearGradient id="brandArchC6" x1="0.5" y1="0" x2="0.5" y2="1">
+                  <stop offset="0%" stopColor="#FFFFFF" />
+                  <stop offset="100%" stopColor="#BAE6FD" />
+                </linearGradient>
+              </defs>
+              <rect width="56" height="56" rx="12" fill="url(#brandBgC6)" />
+              <rect x="0.6" y="0.6" width="54.8" height="54.8" rx="11.4" fill="none" stroke="#FFFFFF" strokeOpacity="0.24" strokeWidth="1.2" />
+              <path
+                d="M15.5 41.2V28.8a5.6 5.6 0 0 1 1.8-4.1l8.7-8.2a3 3 0 0 1 4 0l8.7 8.2a5.6 5.6 0 0 1 1.8 4.1v12.4"
+                fill="none"
+                stroke="url(#brandArchC6)"
+                strokeWidth="5.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M22.2 34.2 28 28.2l5.8 6"
+                fill="none"
+                stroke="#7DD3FC"
+                strokeWidth="4.4"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="28" cy="40.8" r="2.8" fill="#FFFFFF" />
             </svg>
           </div>
           <div className="flex min-w-0 items-center gap-1.5">

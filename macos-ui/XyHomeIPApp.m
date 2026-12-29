@@ -128,7 +128,7 @@
 }
 
 - (void)ensureDaemonRunning {
-    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"2.2.2";
+    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.1";
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
@@ -214,41 +214,36 @@
 }
 
 - (NSImage *)buildStatusBarTemplateIcon {
-    NSImage *icon = [NSImage imageWithSize:NSMakeSize(18.0, 18.0) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
-        CGFloat cx = 9.0;
-        CGFloat cy = 9.0;
-        CGFloat r = 7.2;
-        NSBezierPath *hex = [NSBezierPath bezierPath];
-        for (int i = 0; i < 6; i++) {
-            CGFloat ang = (M_PI / 2.0) - (CGFloat)i * (M_PI / 3.0);
-            NSPoint pt = NSMakePoint(cx + r * cos(ang), cy + r * sin(ang));
-            if (i == 0) {
-                [hex moveToPoint:pt];
-            } else {
-                [hex lineToPoint:pt];
-            }
-        }
-        [hex closePath];
-        hex.lineWidth = 1.55;
-        hex.lineJoinStyle = NSLineJoinStyleRound;
+    NSImage *icon = [NSImage imageWithSize:NSMakeSize(18.0, 18.0) flipped:YES drawingHandler:^BOOL(NSRect dstRect) {
+        CGContextRef ctx = [[NSGraphicsContext currentContext] CGContext];
+        CGContextSetAllowsAntialiasing(ctx, true);
+        CGContextSetShouldAntialias(ctx, true);
+
+        CGMutablePathRef arch = CGPathCreateMutable();
+        CGPathMoveToPoint(arch, NULL, 4.1, 14.3);
+        CGPathAddArcToPoint(arch, NULL, 4.1, 8.3, 9.0, 3.6, 2.1);
+        CGPathAddArcToPoint(arch, NULL, 9.0, 3.6, 13.9, 8.3, 1.15);
+        CGPathAddArcToPoint(arch, NULL, 13.9, 8.3, 13.9, 14.3, 2.1);
+        CGPathAddLineToPoint(arch, NULL, 13.9, 14.3);
+
+        CGContextAddPath(ctx, arch);
+        CGContextSetLineWidth(ctx, 1.65);
+        CGContextSetLineCap(ctx, kCGLineCapRound);
+        CGContextSetLineJoin(ctx, kCGLineJoinRound);
         [[NSColor blackColor] setStroke];
-        [hex stroke];
+        CGContextStrokePath(ctx);
+        CGPathRelease(arch);
 
-        CGFloat d = 3.0;
-        NSBezierPath *xPath = [NSBezierPath bezierPath];
-        [xPath moveToPoint:NSMakePoint(cx - d, cy + d)];
-        [xPath lineToPoint:NSMakePoint(cx - 1.15, cy + 1.15)];
-        [xPath moveToPoint:NSMakePoint(cx + 1.15, cy - 1.15)];
-        [xPath lineToPoint:NSMakePoint(cx + d, cy - d)];
-        [xPath moveToPoint:NSMakePoint(cx + d, cy + d)];
-        [xPath lineToPoint:NSMakePoint(cx + 1.15, cy + 1.15)];
-        [xPath moveToPoint:NSMakePoint(cx - 1.15, cy - 1.15)];
-        [xPath lineToPoint:NSMakePoint(cx - d, cy - d)];
-        xPath.lineWidth = 1.5;
-        xPath.lineCapStyle = NSLineCapStyleRound;
-        [xPath stroke];
+        NSBezierPath *chevron = [NSBezierPath bezierPath];
+        [chevron moveToPoint:NSMakePoint(6.7, 11.5)];
+        [chevron lineToPoint:NSMakePoint(9.0, 9.2)];
+        [chevron lineToPoint:NSMakePoint(11.3, 11.5)];
+        chevron.lineWidth = 1.5;
+        chevron.lineCapStyle = NSLineCapStyleRound;
+        chevron.lineJoinStyle = NSLineJoinStyleRound;
+        [chevron stroke];
 
-        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 1.35, cy - 1.35, 2.7, 2.7)];
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(9.0 - 1.05, 14.1 - 1.05, 2.1, 2.1)];
         [[NSColor blackColor] setFill];
         [dot fill];
         return YES;
