@@ -181,7 +181,7 @@
 }
 
 - (void)ensureDaemonRunning {
-    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.2";
+    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.3";
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {

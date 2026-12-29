@@ -26,7 +26,7 @@ import (
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.2"
+var appVersion = "1.0.3"
 
 const (
 	wmDestroy        = 0x0002
@@ -37,6 +37,7 @@ const (
 	wmGetMinMaxInfo  = 0x0024
 	wmSetIcon        = 0x0080
 	wmNCCalcSize     = 0x0083
+	wmNCHitTest      = 0x0084
 	wmNCLButtonDown  = 0x00A1
 	wmCommand        = 0x0111
 	wmMoving         = 0x0216
@@ -53,8 +54,19 @@ const (
 	wmPrivResultMsg     = 0x8000 + 14 // WM_APP + 14
 	wmOpenConfigDirMsg  = 0x8000 + 15 // WM_APP + 15
 
-	htCaption  = 2
-	waInactive = 0
+	htClient      = 1
+	htCaption     = 2
+	htLeft        = 10
+	htRight       = 11
+	htTop         = 12
+	htTopLeft     = 13
+	htTopRight    = 14
+	htBottom      = 15
+	htBottomLeft  = 16
+	htBottomRight = 17
+	waInactive    = 0
+
+	monitorDefaultToNearest = 2
 
 	swHide       = 0
 	swShowNormal = 1
@@ -70,6 +82,7 @@ const (
 	smCyScreen       = 1
 	smCxIcon         = 11
 	smCyIcon         = 12
+	smCxSizeFrame    = 32
 	smCySizeFrame    = 33
 	smCxSmIcon       = 49
 	smCySmIcon       = 50
@@ -143,6 +156,9 @@ var (
 	procSetActiveWindow              = user32.NewProc("SetActiveWindow")
 	procBringWindowToTop             = user32.NewProc("BringWindowToTop")
 	procSetWindowPos                 = user32.NewProc("SetWindowPos")
+	procGetWindowRect                = user32.NewProc("GetWindowRect")
+	procMonitorFromWindow            = user32.NewProc("MonitorFromWindow")
+	procGetMonitorInfoW              = user32.NewProc("GetMonitorInfoW")
 	procAttachThreadInput            = user32.NewProc("AttachThreadInput")
 	procGetWindowThreadProcessId     = user32.NewProc("GetWindowThreadProcessId")
 	procGetClassNameW                = user32.NewProc("GetClassNameW")
@@ -215,6 +231,16 @@ type winRect struct {
 	right  int32
 	bottom int32
 }
+
+type winMonitorInfo struct {
+	cbSize    uint32
+	rcMonitor winRect
+	rcWork    winRect
+	dwFlags   uint32
+}
+
+// Compile-time ABI check: Win32/Win64 MONITORINFO must be exactly 40 bytes.
+var _ [40]byte = [unsafe.Sizeof(winMonitorInfo{})]byte{}
 
 type winMinMaxInfo struct {
 	ptReserved     winPoint
@@ -625,9 +651,56 @@ window.__XYHOMEIP_WIN_SHELL__ = true;
   window.__xyhomeipWinDragInstalled = true;
   var INTERACTIVE = 'button, a, input, select, textarea, label, [role="button"], [role="switch"], [role="combobox"], [role="menuitem"], [role="option"], [data-no-drag]';
   var dragging = false, sx = 0, sy = 0;
+  var winMaximized = false, lastResizeCursor = '';
+  window.__xySetMaximizedState = function(m) {
+    winMaximized = !!m;
+    if (winMaximized && lastResizeCursor) {
+      lastResizeCursor = '';
+      if (document.documentElement) document.documentElement.style.cursor = '';
+    }
+  };
+  var EDGE = 5, CORNER = 10;
+  var CURSOR_MAP = {
+    l: 'ew-resize', r: 'ew-resize',
+    t: 'ns-resize', b: 'ns-resize',
+    tl: 'nwse-resize', br: 'nwse-resize',
+    tr: 'nesw-resize', bl: 'nesw-resize'
+  };
+  function hitResizeDir(x, y) {
+    if (winMaximized) return '';
+    var w = window.innerWidth, h = window.innerHeight;
+    if (w <= 0 || h <= 0) return '';
+    var onL = x >= 0 && x < EDGE;
+    var onR = x <= w && x > w - EDGE;
+    var onT = y >= 0 && y < EDGE;
+    var onB = y <= h && y > h - EDGE;
+    if (!onL && !onR && !onT && !onB) return '';
+    var cL = x < CORNER, cR = x > w - CORNER, cT = y < CORNER, cB = y > h - CORNER;
+    if ((onT && cL) || (onL && cT)) return 'tl';
+    if ((onT && cR) || (onR && cT)) return 'tr';
+    if ((onB && cL) || (onL && cB)) return 'bl';
+    if ((onB && cR) || (onR && cB)) return 'br';
+    if (onL) return 'l';
+    if (onR) return 'r';
+    if (onT) return 't';
+    if (onB) return 'b';
+    return '';
+  }
+  function setEdgeCursor(cur) {
+    if (cur === lastResizeCursor) return;
+    lastResizeCursor = cur;
+    if (document.documentElement) document.documentElement.style.cursor = cur;
+  }
   window.addEventListener('mousedown', function(e) {
     dragging = false;
     if (e.button !== 0 || e.ctrlKey) return;
+    var rDir = hitResizeDir(e.clientX, e.clientY);
+    if (rDir && window.chrome && window.chrome.webview) {
+      e.preventDefault();
+      e.stopPropagation();
+      window.chrome.webview.postMessage(JSON.stringify({ action: 'startResize', dir: rDir }));
+      return;
+    }
     var el = e.target instanceof Element ? e.target : null;
     if (el && el.closest(INTERACTIVE)) return;
     if (!el || !el.closest('[data-drag-region]')) return;
@@ -636,6 +709,10 @@ window.__XYHOMEIP_WIN_SHELL__ = true;
     sy = e.screenY;
   }, true);
   window.addEventListener('mousemove', function(e) {
+    if (!dragging && (e.buttons & 1) === 0) {
+      var rDir = hitResizeDir(e.clientX, e.clientY);
+      setEdgeCursor(rDir ? (CURSOR_MAP[rDir] || '') : '');
+    }
     if (!dragging) return;
     if ((e.buttons & 1) === 0) { dragging = false; return; }
     var dx = e.screenX - sx, dy = e.screenY - sy;
@@ -647,8 +724,10 @@ window.__XYHOMEIP_WIN_SHELL__ = true;
     }
   }, true);
   window.addEventListener('mouseup', function() { dragging = false; }, true);
+  document.addEventListener('mouseleave', function() { setEdgeCursor(''); }, true);
   window.addEventListener('dblclick', function(e) {
     if (e.button !== 0) return;
+    if (hitResizeDir(e.clientX, e.clientY)) return;
     var el = e.target instanceof Element ? e.target : null;
     if (el && el.closest(INTERACTIVE)) return;
     if (!el || !el.closest('[data-drag-region]')) return;
@@ -707,12 +786,35 @@ func maximizedTopInset(dpi int) int32 {
 	return int32(8 * dpi / 96)
 }
 
+func maximizedSideInset(dpi int) int32 {
+	if procGetSystemMetricsForDpi.Find() == nil && dpi > 0 {
+		cxFrame, _, _ := procGetSystemMetricsForDpi.Call(smCxSizeFrame, uintptr(dpi))
+		cxPad, _, _ := procGetSystemMetricsForDpi.Call(smCxPaddedBorder, uintptr(dpi))
+		if cxFrame > 0 {
+			return int32(cxFrame + cxPad)
+		}
+	}
+	cxFrame, _, _ := procGetSystemMetrics.Call(smCxSizeFrame)
+	cxPad, _, _ := procGetSystemMetrics.Call(smCxPaddedBorder)
+	if cxFrame > 0 {
+		return int32(cxFrame + cxPad)
+	}
+	return int32(8 * dpi / 96)
+}
+
+func cursorScreenLParam() uintptr {
+	var pt winPoint
+	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	return uintptr(uint16(pt.x)) | (uintptr(uint16(pt.y)) << 16)
+}
+
 func (st *trayAppState) handleWebMessage(raw string) {
 	if st == nil || st.hwnd == 0 {
 		return
 	}
 	var msg struct {
 		Action string `json:"action"`
+		Dir    string `json:"dir"`
 		Dark   bool   `json:"dark"`
 		Enable bool   `json:"enable"`
 		Title  string `json:"title"`
@@ -723,8 +825,37 @@ func (st *trayAppState) handleWebMessage(raw string) {
 	}
 	switch msg.Action {
 	case "startDrag":
+		lp := cursorScreenLParam()
 		procReleaseCapture.Call()
-		procPostMessageW.Call(st.hwnd, wmNCLButtonDown, htCaption, 0)
+		procPostMessageW.Call(st.hwnd, wmNCLButtonDown, htCaption, lp)
+	case "startResize":
+		if zoomed, _, _ := procIsZoomed.Call(st.hwnd); zoomed != 0 {
+			return
+		}
+		var ht uintptr
+		switch msg.Dir {
+		case "l":
+			ht = htLeft
+		case "r":
+			ht = htRight
+		case "t":
+			ht = htTop
+		case "b":
+			ht = htBottom
+		case "tl":
+			ht = htTopLeft
+		case "tr":
+			ht = htTopRight
+		case "bl":
+			ht = htBottomLeft
+		case "br":
+			ht = htBottomRight
+		}
+		if ht != 0 {
+			lp := cursorScreenLParam()
+			procReleaseCapture.Call()
+			procPostMessageW.Call(st.hwnd, wmNCLButtonDown, ht, lp)
+		}
 	case "minimize":
 		procShowWindow.Call(st.hwnd, swMinimize)
 	case "toggleMaximize":
@@ -1756,17 +1887,79 @@ func windowDPI(hwnd uintptr) int {
 func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	switch msg {
 	case wmNCCalcSize:
-		if app != nil && hwnd == app.hwnd && wParam != 0 && lParam != 0 {
-			rc := (*winRect)(unsafe.Pointer(lParam))
-			origTop := rc.top
-			ret, _, _ := procDefWindowProcW.Call(hwnd, uintptr(msg), wParam, lParam)
-			if zoomed, _, _ := procIsZoomed.Call(hwnd); zoomed != 0 {
-				rc.top = origTop + maximizedTopInset(windowDPI(hwnd))
-			} else {
-				// Remove the standard Windows 32px title bar while preserving left/right/bottom resize borders & DWM shadow
-				rc.top = origTop
+		if app != nil && hwnd == app.hwnd && lParam != 0 {
+			if wParam != 0 {
+				if zoomed, _, _ := procIsZoomed.Call(hwnd); zoomed != 0 {
+					rc := (*winRect)(unsafe.Pointer(lParam))
+					appliedMonitorWork := false
+					if hMon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest); hMon != 0 {
+						var mi winMonitorInfo
+						mi.cbSize = uint32(unsafe.Sizeof(mi))
+						if ok, _, _ := procGetMonitorInfoW.Call(hMon, uintptr(unsafe.Pointer(&mi))); ok != 0 {
+							*rc = mi.rcWork
+							if mi.rcWork == mi.rcMonitor && rc.bottom > rc.top+1 {
+								rc.bottom--
+							}
+							appliedMonitorWork = true
+						}
+					}
+					if !appliedMonitorWork {
+						dpi := windowDPI(hwnd)
+						fx := maximizedSideInset(dpi)
+						fy := maximizedTopInset(dpi)
+						rc.left += fx
+						rc.top += fy
+						rc.right -= fx
+						rc.bottom -= fy
+					}
+				}
 			}
-			return ret
+			// Return 0 WITHOUT calling DefWindowProcW so non-maximized client area spans 100%
+			// of the window rect (eliminating the Win32 WS_THICKFRAME non-client borders on Right, Left, and Bottom).
+			return 0
+		}
+
+	case wmNCHitTest:
+		if app != nil && hwnd == app.hwnd {
+			if zoomed, _, _ := procIsZoomed.Call(hwnd); zoomed == 0 {
+				x := int32(int16(uint16(lParam & 0xFFFF)))
+				y := int32(int16(uint16((lParam >> 16) & 0xFFFF)))
+				var wr winRect
+				if ok, _, _ := procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&wr))); ok != 0 {
+					dpi := windowDPI(hwnd)
+					edge := int32(6 * dpi / 96)
+					corner := int32(12 * dpi / 96)
+					onL := x >= wr.left && x < wr.left+edge
+					onR := x < wr.right && x >= wr.right-edge
+					onT := y >= wr.top && y < wr.top+edge
+					onB := y < wr.bottom && y >= wr.bottom-edge
+					if onL || onR || onT || onB {
+						cL := x < wr.left+corner
+						cR := x >= wr.right-corner
+						cT := y < wr.top+corner
+						cB := y >= wr.bottom-corner
+						switch {
+						case (onT && cL) || (onL && cT):
+							return htTopLeft
+						case (onT && cR) || (onR && cT):
+							return htTopRight
+						case (onB && cL) || (onL && cB):
+							return htBottomLeft
+						case (onB && cR) || (onR && cB):
+							return htBottomRight
+						case onL:
+							return htLeft
+						case onR:
+							return htRight
+						case onT:
+							return htTop
+						case onB:
+							return htBottom
+						}
+					}
+				}
+			}
+			return htClient
 		}
 
 	case wmMove, wmMoving:
@@ -1787,7 +1980,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			isMax := zoomed != 0
 			if isMax != app.lastMaximized {
 				app.lastMaximized = isMax
-				app.chromium.Eval(fmt.Sprintf("window.__onWinMaximized && window.__onWinMaximized(%v);", isMax))
+				app.chromium.Eval(fmt.Sprintf("window.__xySetMaximizedState && window.__xySetMaximizedState(%v); window.__onWinMaximized && window.__onWinMaximized(%v);", isMax, isMax))
 			}
 		}
 		return 0
