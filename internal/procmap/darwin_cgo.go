@@ -86,7 +86,7 @@ import (
 	"sync"
 	"unsafe"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
 var (

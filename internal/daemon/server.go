@@ -22,14 +22,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"my-home-ip/internal/intercept"
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/intercept"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
+	"xy-home-ip/internal/singbox"
 )
 
-const DaemonVersion = "3.0.10"
+const DaemonVersion = "1.0.0"
 
 func defaultPhysNICFallback() string {
 	if runtime.GOOS == "windows" {
@@ -1302,7 +1302,7 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
-		tok := strings.TrimSpace(r.Header.Get("X-MyHomeIP-Token"))
+		tok := strings.TrimSpace(r.Header.Get("X-XyHomeIP-Token"))
 		if tok == "" || tok != s.store.Token() {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -1313,7 +1313,7 @@ func (s *Server) auth(next http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) authOrQuery(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		tok := strings.TrimSpace(r.Header.Get("X-MyHomeIP-Token"))
+		tok := strings.TrimSpace(r.Header.Get("X-XyHomeIP-Token"))
 		if tok == "" {
 			tok = strings.TrimSpace(r.URL.Query().Get("token"))
 		}
@@ -1388,7 +1388,7 @@ func (s *Server) buildHealthWarnings(cfg model.AppConfig, sysManaged, tunActive,
 				ID:      "no-traffic-ingress",
 				Level:   "warning",
 				Scope:   "system_proxy",
-				Message: "系统代理与 TUN 均未接管，本机流量当前未经过 MyHomeIP",
+				Message: "系统代理与 TUN 均未接管，本机流量当前未经过 XyHomeIP",
 				Action:  "enable_sysproxy",
 			})
 		}
@@ -2816,7 +2816,7 @@ func (s *Server) loadClashCarriers() []singbox.TransitCandidate {
 	var out []singbox.TransitCandidate
 	seenURI := map[string]bool{}
 
-	// 1. Built-in MyHomeIP Clash subscription nodes first
+	// 1. Built-in XyHomeIP Clash subscription nodes first
 	cfg := s.store.Snapshot()
 	var builtIn []singbox.TransitCandidate
 	for _, n := range cfg.Clash.Nodes {
@@ -3877,7 +3877,7 @@ func (s *Server) handleCleanShellProxy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, errors.New("未知用户主目录"))
 		return
 	}
-	re := regexp.MustCompile(`(?ms)^# (?:Use the dedicated residential proxy|Load the current MyHomeIP binding).*?^fi\n?`)
+	re := regexp.MustCompile(`(?ms)^# (?:Use the dedicated residential proxy|Load the current XyHomeIP binding).*?^fi\n?`)
 	changedAny := false
 	var backups []string
 	for _, name := range []string{".zshenv", ".zshrc", ".zlogin", ".zprofile"} {
@@ -3890,7 +3890,7 @@ func (s *Server) handleCleanShellProxy(w http.ResponseWriter, r *http.Request) {
 		if !re.MatchString(orig) {
 			continue
 		}
-		bak := rcPath + ".bak-myhomeip-" + time.Now().Format("20060102150405")
+		bak := rcPath + ".bak-xyhomeip-" + time.Now().Format("20060102150405")
 		if err := os.WriteFile(bak, b, 0o600); err != nil {
 			writeErr(w, http.StatusInternalServerError, err)
 			return
@@ -4247,10 +4247,10 @@ func (s *Server) staleTempMatches() []string {
 		return nil
 	}
 	prefixes := []string{
-		"myhomeip-autoupdate-",
-		"myhomeip-autotest-",
-		"myhomeip-clashtest-",
-		"myhomeip-opttransit-",
+		"xyhomeip-autoupdate-",
+		"xyhomeip-autotest-",
+		"xyhomeip-clashtest-",
+		"xyhomeip-opttransit-",
 	}
 	var out []string
 	for _, e := range entries {

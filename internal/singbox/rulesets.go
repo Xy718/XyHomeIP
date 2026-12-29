@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
 )
 
 //go:embed rulesets/geosite-cn.srs rulesets/geosite-noncn.srs rulesets/geoip-cn.srs
@@ -34,9 +34,9 @@ var (
 )
 
 // EnsureEmbeddedRuleSets materializes the embedded official sing-geosite / sing-geoip binary rule-sets (.srs)
-// into baseDir/rulesets (or os.TempDir()/myhomeip-rulesets-v2 when baseDir is empty) offline with zero network calls.
+// into baseDir/rulesets (or os.TempDir()/xyhomeip-rulesets-v2 when baseDir is empty) offline with zero network calls.
 func EnsureEmbeddedRuleSets(baseDir string) (EmbeddedRuleSetPaths, error) {
-	targetDir := filepath.Join(os.TempDir(), "myhomeip-rulesets-v2")
+	targetDir := filepath.Join(os.TempDir(), "xyhomeip-rulesets-v2")
 	if baseDir != "" {
 		targetDir = filepath.Join(baseDir, "rulesets")
 	}
@@ -174,7 +174,7 @@ func decompileSRSMatcher(binPath, srsPath string) *compiledGeositeMatcher {
 	if binPath == "" || srsPath == "" {
 		return nil
 	}
-	tmpOut, err := os.CreateTemp("", "myhomeip-srs-dec-*.json")
+	tmpOut, err := os.CreateTemp("", "xyhomeip-srs-dec-*.json")
 	if err != nil {
 		return nil
 	}

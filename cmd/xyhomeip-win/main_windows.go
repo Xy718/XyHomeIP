@@ -21,11 +21,11 @@ import (
 
 	"github.com/jchv/go-webview2/pkg/edge"
 
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "3.0.10"
+var appVersion = "1.0.0"
 
 const (
 	wmDestroy        = 0x0002
@@ -388,7 +388,7 @@ func cleanupOrRecoverOldFiles(dir string) {
 		if oldIdx <= 0 {
 			continue
 		}
-		baseExe := name[:oldIdx+extLen] // e.g. "myhomeipd.exe" or "wintun.dll"
+		baseExe := name[:oldIdx+extLen] // e.g. "xyhomeipd.exe" or "wintun.dll"
 		basePath := filepath.Join(dir, baseExe)
 		oldPath := filepath.Join(dir, name)
 		if st, sErr := os.Stat(basePath); sErr != nil || st.IsDir() || st.Size() == 0 {
@@ -443,7 +443,7 @@ func readLastDaemonLogLine(configDir string) string {
 	if configDir == "" {
 		return ""
 	}
-	b, err := os.ReadFile(filepath.Join(configDir, "myhomeipd.log"))
+	b, err := os.ReadFile(filepath.Join(configDir, "xyhomeipd.log"))
 	if err != nil || len(b) == 0 {
 		return ""
 	}
@@ -485,13 +485,13 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 		return false
 	}
 
-	daemonExe := filepath.Join(st.exeDir, "myhomeipd.exe")
+	daemonExe := filepath.Join(st.exeDir, "xyhomeipd.exe")
 	if _, err := os.Stat(daemonExe); err != nil {
 		return false
 	}
 
 	// If the user previously authorized Administrator mode, silently trigger the persisted
-	// Windows Scheduled Task so myhomeipd.exe starts elevated with zero UAC prompts.
+	// Windows Scheduled Task so xyhomeipd.exe starts elevated with zero UAC prompts.
 	if preferElevatedTask && netenv.IsWindowsElevatedDaemonTaskRegistered(daemonExe) {
 		if err := netenv.RunWindowsElevatedDaemonTask(); err == nil {
 			elevDeadline := time.Now().Add(5500 * time.Millisecond)
@@ -509,7 +509,7 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 		}
 	}
 
-	// Fallback: spawn unprivileged myhomeipd.exe directly in background (CREATE_NO_WINDOW)
+	// Fallback: spawn unprivileged xyhomeipd.exe directly in background (CREATE_NO_WINDOW)
 	args := []string{"--config-dir", st.configDir}
 	if st.userHome != "" {
 		args = append(args, "--user-home", st.userHome)
@@ -558,7 +558,7 @@ func (st *trayAppState) openFallbackBrowser(panelURL string) {
 	}
 	for _, browserExe := range candidates {
 		if fi, err := os.Stat(browserExe); err == nil && !fi.IsDir() {
-			profileDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "MyHomeIP", "FallbackBrowserProfile")
+			profileDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "XyHomeIP", "FallbackBrowserProfile")
 			if os.Getenv("LOCALAPPDATA") == "" {
 				profileDir = filepath.Join(st.configDir, "FallbackBrowserProfile")
 			}
@@ -586,11 +586,11 @@ func (st *trayAppState) openFallbackBrowser(panelURL string) {
 }
 
 func buildWinShellInitScript(tok string) string {
-	return fmt.Sprintf(`window.__MYHOMEIP_TOKEN__ = %q;
-window.__MYHOMEIP_WIN_SHELL__ = true;
+	return fmt.Sprintf(`window.__XYHOMEIP_TOKEN__ = %q;
+window.__XYHOMEIP_WIN_SHELL__ = true;
 (function(){
-  if (window.__myhomeipWinDragInstalled) return;
-  window.__myhomeipWinDragInstalled = true;
+  if (window.__xyhomeipWinDragInstalled) return;
+  window.__xyhomeipWinDragInstalled = true;
   var INTERACTIVE = 'button, a, input, select, textarea, label, [role="button"], [role="switch"], [role="combobox"], [role="menuitem"], [role="option"], [data-no-drag]';
   var dragging = false, sx = 0, sy = 0;
   window.addEventListener('mousedown', function(e) {
@@ -728,7 +728,7 @@ func (st *trayAppState) handleWebMessage(raw string) {
 		procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verbPtr)), uintptr(unsafe.Pointer(dirPtr)), 0, 0, 1)
 	case "openReleases":
 		verbPtr, _ := syscall.UTF16PtrFromString("open")
-		urlPtr, _ := syscall.UTF16PtrFromString("https://github.com/NoDeskAI/my-home-ip/releases/latest")
+		urlPtr, _ := syscall.UTF16PtrFromString("https://github.com/Xy718/XyHomeIP/releases/latest")
 		procShellExecuteW.Call(0, uintptr(unsafe.Pointer(verbPtr)), uintptr(unsafe.Pointer(urlPtr)), 0, 0, 1)
 	case "openExternalURL":
 		target := strings.TrimSpace(msg.URL)
@@ -746,20 +746,20 @@ func htmlEscapeText(s string) string {
 }
 
 func (st *trayAppState) buildOfflineRecoveryHTML() string {
-	daemonPath := filepath.Join(st.exeDir, "myhomeipd.exe")
+	daemonPath := filepath.Join(st.exeDir, "xyhomeipd.exe")
 	_, statErr := os.Stat(daemonPath)
 	missingDaemon := statErr != nil
 	reasonTitle := "本地后台服务未能启动"
 	reasonDesc := "本地守护服务 (127.0.0.1:21899) 暂未响应，您可以点击下方按钮重新尝试拉起服务。"
 	if missingDaemon {
-		reasonTitle = "未找到后台核心程序 myhomeipd.exe"
+		reasonTitle = "未找到后台核心程序 xyhomeipd.exe"
 		reasonDesc = "该文件可能在刚才更新时被火绒或其他安全软件误判拦截并移入隔离区。请先将下方安装目录加入火绒「信任区」（并在火绒隔离区恢复文件，或直接重新运行最新 setup.exe 安装包覆盖修复，原有订阅与节点配置均完好保留）。"
 	}
 	return fmt.Sprintf(`<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>MyHomeIP</title>
+<title>XyHomeIP</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
   body {
@@ -801,7 +801,7 @@ func (st *trayAppState) buildOfflineRecoveryHTML() string {
 </head>
 <body>
   <header data-drag-region="true">
-    <div class="brand">MyHomeIP 服务恢复向导</div>
+    <div class="brand">XyHomeIP 服务恢复向导</div>
     <div class="win-btns" data-no-drag="true">
       <button class="win-btn" title="最小化" onclick="sendAct('minimize')">&#8212;</button>
       <button class="win-btn" title="最大化 / 还原" onclick="sendAct('toggleMaximize')">&#9633;</button>
@@ -1045,7 +1045,7 @@ func (st *trayAppState) toggleWindowOnTrayClick() {
 
 func isAutoStartEnabled() bool {
 	subKey, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Run`)
-	valName, _ := syscall.UTF16PtrFromString("MyHomeIP")
+	valName, _ := syscall.UTF16PtrFromString("XyHomeIP")
 	var hKey syscall.Handle
 	const keyRead = 0x20019
 	r, _, _ := procRegOpenKeyExW.Call(
@@ -1074,7 +1074,7 @@ func isAutoStartEnabled() bool {
 
 func setAutoStartEnabled(enable bool, exePath string) {
 	subKey, _ := syscall.UTF16PtrFromString(`Software\Microsoft\Windows\CurrentVersion\Run`)
-	valName, _ := syscall.UTF16PtrFromString("MyHomeIP")
+	valName, _ := syscall.UTF16PtrFromString("XyHomeIP")
 	var hKey syscall.Handle
 	const keyWrite = 0x20006
 	var disp uint32
@@ -1145,10 +1145,10 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 				return
 			}
 			cleanupOrRecoverOldFiles(st.exeDir)
-			daemonExe := filepath.Join(st.exeDir, "myhomeipd.exe")
+			daemonExe := filepath.Join(st.exeDir, "xyhomeipd.exe")
 			if _, statErr := os.Stat(daemonExe); statErr != nil {
 				if notifyWeb {
-					st.postPrivResultToWeb(false, "未找到 myhomeipd.exe，请检查安装目录是否被安全软件隔离", tok)
+					st.postPrivResultToWeb(false, "未找到 xyhomeipd.exe，请检查安装目录是否被安全软件隔离", tok)
 				}
 				return
 			}
@@ -1159,7 +1159,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 				if tok != "" {
 					req, reqErr := http.NewRequest(http.MethodPost, "http://"+addr+"/api/daemon/shutdown", nil)
 					if reqErr == nil {
-						req.Header.Set("X-MyHomeIP-Token", tok)
+						req.Header.Set("X-XyHomeIP-Token", tok)
 						cl := &http.Client{
 							Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 							Timeout:   1200 * time.Millisecond,
@@ -1254,7 +1254,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 				go func(oldAddr, oldTok string) {
 					req, reqErr := http.NewRequest(http.MethodPost, "http://"+oldAddr+"/api/daemon/shutdown", nil)
 					if reqErr == nil {
-						req.Header.Set("X-MyHomeIP-Token", oldTok)
+						req.Header.Set("X-XyHomeIP-Token", oldTok)
 						cl := &http.Client{
 							Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 							Timeout:   900 * time.Millisecond,
@@ -1279,7 +1279,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 				}
 				if sei.hProcess != 0 {
 					waitRet, _, _ := procWaitForSingleObject.Call(uintptr(sei.hProcess), 0)
-					if waitRet == 0 { // WAIT_OBJECT_0: elevated myhomeipd.exe exited prematurely
+					if waitRet == 0 { // WAIT_OBJECT_0: elevated xyhomeipd.exe exited prematurely
 						time.Sleep(120 * time.Millisecond)
 						_, curAddr2 := readTokenAndAddr(st.configDir)
 						if ok, priv := pingDaemon(curAddr2); ok && priv {
@@ -1313,7 +1313,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 					if logTail := readLastDaemonLogLine(st.configDir); logTail != "" {
 						errMsg = "管理员守护服务启动失败：" + logTail
 					} else {
-						errMsg = "管理员守护服务启动后异常退出，请检查安全软件是否拦截了 myhomeipd.exe"
+						errMsg = "管理员守护服务启动后异常退出，请检查安全软件是否拦截了 xyhomeipd.exe"
 					}
 				}
 				st.postPrivResultToWeb(false, errMsg, newTok)
@@ -1326,7 +1326,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 		if tok != "" {
 			req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/daemon/shutdown?drop_privilege=1", nil)
 			if err == nil {
-				req.Header.Set("X-MyHomeIP-Token", tok)
+				req.Header.Set("X-XyHomeIP-Token", tok)
 				cl := &http.Client{Timeout: 2500 * time.Millisecond}
 				if resp, dErr := cl.Do(req); dErr == nil {
 					_ = resp.Body.Close()
@@ -1368,7 +1368,7 @@ func (st *trayAppState) quitAll() {
 	if tok != "" {
 		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/daemon/shutdown", nil)
 		if err == nil {
-			req.Header.Set("X-MyHomeIP-Token", tok)
+			req.Header.Set("X-XyHomeIP-Token", tok)
 			cl := &http.Client{Timeout: 1500 * time.Millisecond}
 			if resp, dErr := cl.Do(req); dErr == nil {
 				_ = resp.Body.Close()
@@ -1404,7 +1404,7 @@ func (st *trayAppState) buildNotifyIconData(flags uint32) notifyIconDataW {
 		uCallbackMessage: wmTrayCallback,
 		hIcon:            icon,
 	}
-	tip := fmt.Sprintf("MyHomeIP v%s", appVersion)
+	tip := fmt.Sprintf("XyHomeIP v%s", appVersion)
 	if st.daemonPrivileged.Load() {
 		tip += " (管理员模式)"
 	}
@@ -1462,7 +1462,7 @@ func (st *trayAppState) fetchTrayStateFast() (trayLiveState, bool) {
 	if err != nil {
 		return trayLiveState{DispatcherPort: 21900, ClashMode: "rule", SetSystemProxy: true}, false
 	}
-	req.Header.Set("X-MyHomeIP-Token", tok)
+	req.Header.Set("X-XyHomeIP-Token", tok)
 	cl := &http.Client{Timeout: 350 * time.Millisecond}
 	resp, err := cl.Do(req)
 	if err != nil {
@@ -1496,7 +1496,7 @@ func (st *trayAppState) postDaemonActionAsync(apiPath string, payload map[string
 		req, err := http.NewRequest(http.MethodPost, "http://"+addr+apiPath, bytes.NewReader(body))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-MyHomeIP-Token", tok)
+			req.Header.Set("X-XyHomeIP-Token", tok)
 			cl := &http.Client{Timeout: 4 * time.Second}
 			if resp, dErr := cl.Do(req); dErr == nil {
 				_ = resp.Body.Close()
@@ -1559,7 +1559,7 @@ func (st *trayAppState) showContextMenu() {
 		procAppendMenuW.Call(menu, uintptr(flags), id, ptr)
 	}
 
-	appendTo(hMenu, mfString, cmdOpenPanel, "打开 MyHomeIP 控制面板")
+	appendTo(hMenu, mfString, cmdOpenPanel, "打开 XyHomeIP 控制面板")
 	if hasLive {
 		modeZh := "规则"
 		if live.ClashMode == "global" {
@@ -1689,7 +1689,7 @@ func (st *trayAppState) showContextMenu() {
 	appendTo(hMenu, autoFlags, cmdAutoStart, "开机自动启动")
 
 	appendTo(hMenu, mfSeparator, 0, "")
-	appendTo(hMenu, mfString, cmdQuitApp, "退出 MyHomeIP")
+	appendTo(hMenu, mfString, cmdQuitApp, "退出 XyHomeIP")
 
 	var pt winPoint
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -1890,7 +1890,7 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 				procCloseHandle.Call(app.hMutex)
 				app.hMutex = 0
 			}
-			nextExe := filepath.Join(app.exeDir, "MyHomeIP.exe")
+			nextExe := filepath.Join(app.exeDir, "XyHomeIP.exe")
 			var uiCmd *exec.Cmd
 			if wasVis {
 				uiCmd = exec.Command(nextExe)
@@ -1994,7 +1994,7 @@ func loadAppIcons(hInstance uintptr, exeDir string) (hBig, hSm uintptr) {
 		hBig, _, _ = procLoadImageW.Call(hInstance, 1, imageIcon, 0, 0, lrDefaultSize|lrShared)
 	}
 
-	// 2. Fallback to external AppIcon.ico next to MyHomeIP.exe
+	// 2. Fallback to external AppIcon.ico next to XyHomeIP.exe
 	if hBig == 0 || hSm == 0 {
 		icoPath := filepath.Join(exeDir, "AppIcon.ico")
 		if icoPtr, err := syscall.UTF16PtrFromString(icoPath); err == nil {
@@ -2027,13 +2027,13 @@ func runUninstall(exePath, exeDir, stage2Dir string) {
 	procMessageBoxW := user32.NewProc("MessageBoxW")
 
 	if stage2Dir == "" {
-		msgPtr, _ := syscall.UTF16PtrFromString("确定要卸载 MyHomeIP 吗？（将自动恢复系统代理并清理快捷方式，保留配置数据或按需手动删除）")
-		capPtr, _ := syscall.UTF16PtrFromString("卸载 MyHomeIP")
+		msgPtr, _ := syscall.UTF16PtrFromString("确定要卸载 XyHomeIP 吗？（将自动恢复系统代理并清理快捷方式，保留配置数据或按需手动删除）")
+		capPtr, _ := syscall.UTF16PtrFromString("卸载 XyHomeIP")
 		ret, _, _ := procMessageBoxW.Call(0, uintptr(unsafe.Pointer(msgPtr)), uintptr(unsafe.Pointer(capPtr)), mbYesNo|mbIconQuestion)
 		if ret != idYes {
 			return
 		}
-		tmpExe := filepath.Join(os.TempDir(), "MyHomeIP-uninstall-helper.exe")
+		tmpExe := filepath.Join(os.TempDir(), "XyHomeIP-uninstall-helper.exe")
 		if b, err := os.ReadFile(exePath); err == nil {
 			_ = os.WriteFile(tmpExe, b, 0o755)
 			cmd := exec.Command(tmpExe, "--uninstall-stage2", exeDir)
@@ -2052,7 +2052,7 @@ func runUninstall(exePath, exeDir, stage2Dir string) {
 	if tok != "" {
 		req, err := http.NewRequest(http.MethodPost, "http://"+addr+"/api/daemon/shutdown?drop_privilege=1", nil)
 		if err == nil {
-			req.Header.Set("X-MyHomeIP-Token", tok)
+			req.Header.Set("X-XyHomeIP-Token", tok)
 			cl := &http.Client{Timeout: 1800 * time.Millisecond}
 			if resp, dErr := cl.Do(req); dErr == nil {
 				_ = resp.Body.Close()
@@ -2060,29 +2060,29 @@ func runUninstall(exePath, exeDir, stage2Dir string) {
 		}
 	}
 	_ = netenv.UnregisterWindowsElevatedDaemonTask()
-	for _, img := range []string{"MyHomeIP.exe", "myhomeipd.exe", "sing-box.exe", "traffic-box.exe"} {
+	for _, img := range []string{"XyHomeIP.exe", "xyhomeipd.exe", "sing-box.exe", "traffic-box.exe"} {
 		k := exec.Command("taskkill.exe", "/IM", img, "/F")
 		netenv.HideSubprocessWindow(k)
 		_ = k.Run()
 	}
 	setAutoStartEnabled(false, "")
 
-	delKeyCmd := exec.Command("reg.exe", "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\MyHomeIP`, "/f")
+	delKeyCmd := exec.Command("reg.exe", "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\XyHomeIP`, "/f")
 	netenv.HideSubprocessWindow(delKeyCmd)
 	_ = delKeyCmd.Run()
 
 	if userHome != "" {
-		_ = os.Remove(filepath.Join(userHome, "Desktop", "MyHomeIP.lnk"))
+		_ = os.Remove(filepath.Join(userHome, "Desktop", "XyHomeIP.lnk"))
 	}
 	if appData := os.Getenv("APPDATA"); appData != "" {
-		_ = os.Remove(filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "MyHomeIP.lnk"))
+		_ = os.Remove(filepath.Join(appData, "Microsoft", "Windows", "Start Menu", "Programs", "XyHomeIP.lnk"))
 	}
 	time.Sleep(350 * time.Millisecond)
 	if stage2Dir != "" {
 		_ = os.RemoveAll(stage2Dir)
 	}
-	donePtr, _ := syscall.UTF16PtrFromString("MyHomeIP 已成功卸载。")
-	capPtr, _ := syscall.UTF16PtrFromString("MyHomeIP")
+	donePtr, _ := syscall.UTF16PtrFromString("XyHomeIP 已成功卸载。")
+	capPtr, _ := syscall.UTF16PtrFromString("XyHomeIP")
 	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(donePtr)), uintptr(unsafe.Pointer(capPtr)), mbIconInfo)
 }
 
@@ -2091,7 +2091,7 @@ func main() {
 	spawnElevatedDaemon := flag.Bool("spawn-elevated-daemon", false, "Internal UAC helper to start elevated daemon without console window")
 	customConfigDir := flag.String("config-dir", "", "Explicit config directory")
 	customUserHome := flag.String("user-home", "", "Explicit console user home directory")
-	uninstall := flag.Bool("uninstall", false, "Uninstall MyHomeIP")
+	uninstall := flag.Bool("uninstall", false, "Uninstall XyHomeIP")
 	uninstallStage2 := flag.String("uninstall-stage2", "", "Internal stage-2 uninstall target dir")
 	flag.Parse()
 
@@ -2110,7 +2110,7 @@ func main() {
 			if cfgDir == "" {
 				cfgDir = netenv.DefaultConfigDir(userHome)
 			}
-			daemonExe := filepath.Join(exeDir, "myhomeipd.exe")
+			daemonExe := filepath.Join(exeDir, "xyhomeipd.exe")
 			args := []string{"--wait-port-handoff", "--config-dir", cfgDir}
 			if userHome != "" {
 				args = append(args, "--user-home", userHome)
@@ -2132,10 +2132,10 @@ func main() {
 		}
 	}
 
-	trayClassPtr, _ := syscall.UTF16PtrFromString("MyHomeIPTrayHostClass")
-	mainClassPtr, _ := syscall.UTF16PtrFromString("MyHomeIPMainWndClass")
-	wndTitlePtr, _ := syscall.UTF16PtrFromString("MyHomeIP")
-	mutexNamePtr, _ := syscall.UTF16PtrFromString(`Local\MyHomeIP_TrayApp_Mutex`)
+	trayClassPtr, _ := syscall.UTF16PtrFromString("XyHomeIPTrayHostClass")
+	mainClassPtr, _ := syscall.UTF16PtrFromString("XyHomeIPMainWndClass")
+	wndTitlePtr, _ := syscall.UTF16PtrFromString("XyHomeIP")
+	mutexNamePtr, _ := syscall.UTF16PtrFromString(`Local\XyHomeIP_TrayApp_Mutex`)
 
 	hMutex, _, mutexErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mutexNamePtr)))
 	if hMutex != 0 {
@@ -2186,7 +2186,7 @@ func main() {
 			req, rErr := http.NewRequest(http.MethodPost, "http://"+addr+"/api/settings", bytes.NewReader(body))
 			if rErr == nil {
 				req.Header.Set("Content-Type", "application/json")
-				req.Header.Set("X-MyHomeIP-Token", tok)
+				req.Header.Set("X-XyHomeIP-Token", tok)
 				cl := &http.Client{Timeout: 2 * time.Second}
 				if resp, dErr := cl.Do(req); dErr == nil {
 					_ = resp.Body.Close()
@@ -2313,11 +2313,11 @@ func main() {
 
 	// Clean up legacy Edge --app profile dir from v2.2.14 if present
 	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
-		_ = os.RemoveAll(filepath.Join(localAppData, "MyHomeIP", "AppWindowProfile"))
+		_ = os.RemoveAll(filepath.Join(localAppData, "XyHomeIP", "AppWindowProfile"))
 	}
 
 	// Initialize embedded native WebView2 inside our Win32 HWND
-	wvDataDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "MyHomeIP", "WebView2Data")
+	wvDataDir := filepath.Join(os.Getenv("LOCALAPPDATA"), "XyHomeIP", "WebView2Data")
 	if os.Getenv("LOCALAPPDATA") == "" {
 		wvDataDir = filepath.Join(configDir, "WebView2Data")
 	}

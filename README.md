@@ -1,6 +1,6 @@
-# MyHomeIP
+# XyHomeIP
 
-跨平台（macOS 与 Windows）双引擎网络代理桌面客户端，将 **常规代理（Clash 多订阅 / 分流规则）** 与 **家宽系列锁定（应用 + 域名集合固定住宅出口）** 合二为一，基于原生系统壳层（macOS AppKit `WKWebView` / Windows 原生 `WebView2` 窗口与系统托盘）+ Go 守护进程 (`myhomeipd`) + `sing-box 1.13` 构建。
+跨平台（macOS 与 Windows）双引擎网络代理桌面客户端，将 **常规代理（Clash 多订阅 / 分流规则）** 与 **家宽系列锁定（应用 + 域名集合固定住宅出口）** 合二为一，基于原生系统壳层（macOS AppKit `WKWebView` / Windows 原生 `WebView2` 窗口与系统托盘）+ Go 守护进程 (`xyhomeipd`) + `sing-box 1.13` 构建。
 
 ## 核心特性
 
@@ -11,7 +11,7 @@
    - 独立「规则」视图按优先级完整展示全量生效规则（`Prepend` 前置自定义规则、订阅下发规则、`Append` 后置自定义规则、可编辑大陆域名 / `GEOIP,CN` / `MATCH` 兜底）。
    - 支持可视化规则编辑与标准 Clash `prepend-rules:` / `append-rules:` 文本双向同步（`DOMAIN-SUFFIX`、`DOMAIN`、`DOMAIN-KEYWORD`、`IP-CIDR`、`DST-PORT`、`PROCESS-NAME`）。
 3. **企业 VPN 与国内软件零干扰**
-   - 采用用户态虚拟网卡（macOS `utun99` / Windows 内置签名 `WinTun` `MyHomeIP` 网卡，`198.51.100.1/30`），自动识别 OpenVPN、WireGuard、Tailscale、ZeroTier、Cisco AnyConnect、FortiClient、深信服 EasyConnect、飞连等企业 VPN 路由与内网 DNS，确保企业内网与国内软件直通不冲突。
+   - 采用用户态虚拟网卡（macOS `utun99` / Windows 内置签名 `WinTun` `XyHomeIP` 网卡，`198.51.100.1/30`），自动识别 OpenVPN、WireGuard、Tailscale、ZeroTier、Cisco AnyConnect、FortiClient、深信服 EasyConnect、飞连等企业 VPN 路由与内网 DNS，确保企业内网与国内软件直通不冲突。
 
 ## 环境要求
 
@@ -21,7 +21,7 @@
 ## 构建与测试
 
 ```bash
-# 编译前端、Go 守护进程与原生 macOS 客户端并打包签名到 dist/MyHomeIP.app
+# 编译前端、Go 守护进程与原生 macOS 客户端并打包签名到 dist/XyHomeIP.app
 ./scripts/build.sh
 
 # 交叉编译 Windows x64 绿色压缩包与一键安装程序到 dist/
@@ -31,5 +31,5 @@
 go test -v ./...
 ```
 
-- **macOS 安装**：将 `dist/MyHomeIP.app` 拷入 `/Applications` 打开，在左下角点击「开启授权」安装一次 `LaunchDaemon` 即可启用完整系统代理与 TUN 接管能力。
-- **Windows 安装**：运行 `MyHomeIP-vX.Y.Z-windows-amd64-setup.exe` 一键安装并自动创建桌面与开始菜单快捷方式（或直接解压绿色版 `.zip` 运行 `MyHomeIP.exe`）；普通用户权限即可自动接管系统代理，点击左下角「启用管理员」授权一次即可开启 `WinTun`（TUN 模式）并注册开机免弹窗自启任务。
+- **macOS 安装**：将 `dist/XyHomeIP.app` 拷入 `/Applications` 打开，在左下角点击「开启授权」安装一次 `LaunchDaemon` 即可启用完整系统代理与 TUN 接管能力。
+- **Windows 安装**：运行 `XyHomeIP-vX.Y.Z-windows-amd64-setup.exe` 一键安装并自动创建桌面与开始菜单快捷方式（或直接解压绿色版 `.zip` 运行 `XyHomeIP.exe`）；普通用户权限即可自动接管系统代理，点击左下角「启用管理员」授权一次即可开启 `WinTun`（TUN 模式）并注册开机免弹窗自启任务。

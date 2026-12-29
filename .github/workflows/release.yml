@@ -19,7 +19,6 @@ jobs:
     name: Build & Publish macOS + Windows Release
     runs-on: macos-latest
     env:
-      KERNEL_BASE_TAG: "v3.0.9"
       TRAFFIC_BOX_REPO: "Xy718/traffic-box"
       TRAFFIC_BOX_TAG: "v1.0.7"
       SINGBOX_VERSION: "1.13.19"
@@ -63,25 +62,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          STAGE_DL="$(mktemp -d)"
-          gh release download "${KERNEL_BASE_TAG}" \
-            -p "MyHomeIP-${KERNEL_BASE_TAG}-macos-arm64.zip" \
-            -p "MyHomeIP-${KERNEL_BASE_TAG}-windows-amd64.zip" \
-            -p "SHA256SUMS.txt" \
-            -D "$STAGE_DL"
-
-          (
-            cd "$STAGE_DL"
-            grep -E "MyHomeIP-${KERNEL_BASE_TAG}-(macos-arm64|windows-amd64)\.zip$" SHA256SUMS.txt | shasum -a 256 -c -
-          )
-
-          MAC_EX="$(mktemp -d)"
-          WIN_EX="$(mktemp -d)"
-          /usr/bin/ditto -x -k "$STAGE_DL/MyHomeIP-${KERNEL_BASE_TAG}-macos-arm64.zip" "$MAC_EX"
-          unzip -q "$STAGE_DL/MyHomeIP-${KERNEL_BASE_TAG}-windows-amd64.zip" -d "$WIN_EX"
-
           mkdir -p "$RUNNER_TEMP/kernels" \
             ".cache/traffic-box-windows" \
+            ".cache/sing-box-macos-${SINGBOX_VERSION}" \
             ".cache/sing-box-windows-${SINGBOX_VERSION}" \
             ".cache/wintun-${WINTUN_VERSION}"
 
@@ -116,14 +99,21 @@ jobs:
           chmod +x "$RUNNER_TEMP/kernels/traffic-box"
           "$RUNNER_TEMP/kernels/traffic-box" version
 
+          SB_DL="$(mktemp -d)"
+          curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-darwin-arm64.tar.gz" -o "$SB_DL/sb-mac.tar.gz"
+          tar -xzf "$SB_DL/sb-mac.tar.gz" -C ".cache/sing-box-macos-${SINGBOX_VERSION}" --strip-components=1 "sing-box-${SINGBOX_VERSION}-darwin-arm64/sing-box"
+          chmod +x ".cache/sing-box-macos-${SINGBOX_VERSION}/sing-box"
           sudo mkdir -p /usr/local/bin
-          sudo cp "$MAC_EX/MyHomeIP.app/Contents/MacOS/sing-box" /usr/local/bin/sing-box
+          sudo cp ".cache/sing-box-macos-${SINGBOX_VERSION}/sing-box" /usr/local/bin/sing-box
           sudo chmod +x /usr/local/bin/sing-box
 
-          cp "$WIN_EX/MyHomeIP/sing-box.exe" ".cache/sing-box-windows-${SINGBOX_VERSION}/sing-box.exe"
-          cp "$WIN_EX/MyHomeIP/wintun.dll" ".cache/wintun-${WINTUN_VERSION}/wintun.dll"
+          curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-windows-amd64.zip" -o "$SB_DL/sb-win.zip"
+          unzip -q -j "$SB_DL/sb-win.zip" "*/sing-box.exe" -d ".cache/sing-box-windows-${SINGBOX_VERSION}"
 
-          rm -rf "$STAGE_DL" "$TB_DL" "$MAC_EX" "$WIN_EX"
+          curl -fL "https://www.wintun.net/builds/wintun-${WINTUN_VERSION}.zip" -o "$SB_DL/wintun.zip"
+          unzip -q -j "$SB_DL/wintun.zip" "wintun/bin/amd64/wintun.dll" -d ".cache/wintun-${WINTUN_VERSION}"
+
+          rm -rf "$TB_DL" "$SB_DL"
 
       - name: Run unit tests (macOS)
         run: |
@@ -136,16 +126,16 @@ jobs:
           (cd web && npm ci && npm test)
           TRAFFIC_BOX_BIN="$RUNNER_TEMP/kernels/traffic-box" bash scripts/build.sh
 
-          MAC_ZIP="dist/MyHomeIP-v${VERSION}-macos-arm64.zip"
-          MAC_DMG="dist/MyHomeIP-v${VERSION}-macos-arm64.dmg"
+          MAC_ZIP="dist/XyHomeIP-v${VERSION}-macos-arm64.zip"
+          MAC_DMG="dist/XyHomeIP-v${VERSION}-macos-arm64.dmg"
           rm -f "$MAC_ZIP" "$MAC_DMG"
 
-          /usr/bin/ditto -c -k --keepParent dist/MyHomeIP.app "$MAC_ZIP"
+          /usr/bin/ditto -c -k --keepParent dist/XyHomeIP.app "$MAC_ZIP"
 
           DMG_STAGE="$(mktemp -d)"
-          /usr/bin/ditto dist/MyHomeIP.app "$DMG_STAGE/MyHomeIP.app"
+          /usr/bin/ditto dist/XyHomeIP.app "$DMG_STAGE/XyHomeIP.app"
           ln -s /Applications "$DMG_STAGE/Applications"
-          hdiutil create -volname "MyHomeIP" -srcfolder "$DMG_STAGE" -ov -format UDZO "$MAC_DMG"
+          hdiutil create -volname "XyHomeIP" -srcfolder "$DMG_STAGE" -ov -format UDZO "$MAC_DMG"
           rm -rf "$DMG_STAGE"
 
       - name: Cross-compile Windows amd64 installer & portable archive
@@ -161,10 +151,10 @@ jobs:
           VERSION="${{ steps.ver.outputs.version }}"
           cd dist
           FILES=(
-            "MyHomeIP-v${VERSION}-macos-arm64.dmg"
-            "MyHomeIP-v${VERSION}-macos-arm64.zip"
-            "MyHomeIP-v${VERSION}-windows-amd64-setup.exe"
-            "MyHomeIP-v${VERSION}-windows-amd64.zip"
+            "XyHomeIP-v${VERSION}-macos-arm64.dmg"
+            "XyHomeIP-v${VERSION}-macos-arm64.zip"
+            "XyHomeIP-v${VERSION}-windows-amd64-setup.exe"
+            "XyHomeIP-v${VERSION}-windows-amd64.zip"
           )
           for f in "${FILES[@]}"; do
             if [[ ! -s "$f" ]]; then
@@ -185,25 +175,24 @@ jobs:
           TAG="${{ steps.ver.outputs.tag }}"
           NOTES_FILE="$(mktemp)"
           cat <<'EOF' > "$NOTES_FILE"
-          ### 状态轮询单飞协调与在线升级进度防抖加固
+          ### XyHomeIP ${TAG} 双平台正式发布（内置 `traffic-box v1.0.7` 与 `sing-box v1.13.19`）
 
-          - **前端通用串行单飞轮询与单调状态保护**：抽取通用轮询协调器（`createPollCoordinator` / `startSerialPollLoop`）全面接管 `/api/status`、`/api/monitor`、`/api/clash/rules` 与 `/api/update` 周期刷新，彻底消除弱网或高负载下的并发请求堆积与乱序回写；同时对在线升级状态机实施序号屏障（`state_seq` / `pipeline_run_id`）与单调进度收敛，杜绝下载进度条因乱序响应而左右回跳。
-          - **后端更新快照零子进程快路径与 `gh` 凭证单飞缓存**：在活跃检查/下载/校验/安装阶段，`GET /api/update` 直接走纯内存零子进程快照并附带 `Cache-Control: no-store` 响应头；空闲期 `gh` 凭证探测接入 `ghTokenMu` 单飞锁与 60s 负缓存，消除多请求并发拉起 `gh auth token` 的抖动。
-          - **活跃升级流水线状态机防覆盖保护**：当后台版本检查与用户点击升级并发交错时，`CheckForUpdates` 仅更新版本列表元数据，严禁将正在进行的 `downloading` / `verifying` / `installing` 状态重置回 `idle`。
+          - **双内核住宅 IP 与全局 TUN 分流客户端**：完整支持纯 Rust 零 GC 内核 `traffic-box` 与 `sing-box` 热切换、双跳家宽智能优选、IP 纯净度体检、强制直连应用/域名豁免以及企业多路由 VPN 共存。
+          - **独立品牌标识与在线自动更新**：内置全新 `XyHomeIP` 图标与原生系统托盘壳层，默认绑定公开更新源 `Xy718/XyHomeIP`，支持单飞串行轮询与单调进度校验的一键平滑升级。
           EOF
 
           ASSETS=(
-            "dist/MyHomeIP-v${VERSION}-macos-arm64.dmg"
-            "dist/MyHomeIP-v${VERSION}-macos-arm64.zip"
-            "dist/MyHomeIP-v${VERSION}-windows-amd64-setup.exe"
-            "dist/MyHomeIP-v${VERSION}-windows-amd64.zip"
+            "dist/XyHomeIP-v${VERSION}-macos-arm64.dmg"
+            "dist/XyHomeIP-v${VERSION}-macos-arm64.zip"
+            "dist/XyHomeIP-v${VERSION}-windows-amd64-setup.exe"
+            "dist/XyHomeIP-v${VERSION}-windows-amd64.zip"
             "dist/SHA256SUMS.txt"
           )
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${ASSETS[@]}" --clobber
-            gh release edit "$TAG" --title "MyHomeIP ${TAG}" --notes-file "$NOTES_FILE"
+            gh release edit "$TAG" --title "XyHomeIP ${TAG}" --notes-file "$NOTES_FILE"
           else
-            gh release create "$TAG" "${ASSETS[@]}" --title "MyHomeIP ${TAG}" --notes-file "$NOTES_FILE"
+            gh release create "$TAG" "${ASSETS[@]}" --title "XyHomeIP ${TAG}" --notes-file "$NOTES_FILE"
           fi
           rm -f "$NOTES_FILE"

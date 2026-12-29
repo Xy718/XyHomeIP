@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"my-home-ip/internal/daemon"
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/procmap"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/daemon"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/procmap"
+	"xy-home-ip/internal/singbox"
 )
 
 func copyTestExecutable(t *testing.T, src, dst string) {
@@ -136,13 +136,13 @@ func TestDualKernelModelAndHotSwitchE2E(t *testing.T) {
 	if _, ok := model.ParseEngineCore("unknown-core"); ok {
 		t.Fatal("expected ParseEngineCore(unknown-core) to fail")
 	}
-	if !procmap.IsInternalEngineProcess("/Applications/MyHomeIP.app/Contents/MacOS/traffic-box") ||
-		!procmap.IsInternalEngineProcess(`C:\Users\demo\AppData\Local\Programs\MyHomeIP\traffic-box.exe`) {
+	if !procmap.IsInternalEngineProcess("/Applications/XyHomeIP.app/Contents/MacOS/traffic-box") ||
+		!procmap.IsInternalEngineProcess(`C:\Users\demo\AppData\Local\Programs\XyHomeIP\traffic-box.exe`) {
 		t.Fatal("expected traffic-box to be recognized by IsInternalEngineProcess")
 	}
-	winDir := `C:\Users\demo\AppData\Local\Programs\MyHomeIP`
-	if !singbox.IsSameDirSingBoxExecutable(`C:\Users\demo\AppData\Local\Programs\MyHomeIP\traffic-box.exe`, winDir) ||
-		!singbox.IsSameDirSingBoxExecutable(`C:\Users\demo\AppData\Local\Programs\MyHomeIP\traffic-box.exe.old.99`, winDir) {
+	winDir := `C:\Users\demo\AppData\Local\Programs\XyHomeIP`
+	if !singbox.IsSameDirSingBoxExecutable(`C:\Users\demo\AppData\Local\Programs\XyHomeIP\traffic-box.exe`, winDir) ||
+		!singbox.IsSameDirSingBoxExecutable(`C:\Users\demo\AppData\Local\Programs\XyHomeIP\traffic-box.exe.old.99`, winDir) {
 		t.Fatal("expected traffic-box.exe and .old to match IsSameDirSingBoxExecutable")
 	}
 
@@ -221,7 +221,7 @@ func TestDualKernelModelAndHotSwitchE2E(t *testing.T) {
 	}
 
 	// Pass sbBin as --singbox-bin hint (just like privilege-ctl.sh / tray launcher);
-	// because engine_core is unset by default, MyHomeIP v3.0 must auto-select sibling traffic-box!
+	// because engine_core is unset by default, XyHomeIP v3.0 must auto-select sibling traffic-box!
 	srv := daemon.NewServer(store, sbBin, cfgDir)
 	defer srv.Shutdown()
 	if err := srv.Reconcile(); err != nil {
@@ -242,7 +242,7 @@ func TestDualKernelModelAndHotSwitchE2E(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if payload != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}

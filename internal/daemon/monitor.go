@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
 )
 
 type SpeedPoint struct {
@@ -242,8 +242,8 @@ func stripKernelProcUser(raw string) string {
 	return clean
 }
 
-// isKernelTUNMetaType recognizes TUN inbound connection metadata across both sing-box ("tun/tun-myhomeip")
-// and traffic-box ("tun-myhomeip (TUN)").
+// isKernelTUNMetaType recognizes TUN inbound connection metadata across both sing-box ("tun/tun-xyhomeip")
+// and traffic-box ("tun-xyhomeip (TUN)").
 func isKernelTUNMetaType(metaType string) bool {
 	low := strings.ToLower(strings.TrimSpace(metaType))
 	return strings.HasPrefix(low, "tun/") || strings.HasPrefix(low, "tun-") || strings.Contains(low, "(tun)")
@@ -1042,7 +1042,7 @@ func (s *Server) sampleMonitorTick() {
 		if !(strings.HasSuffix(lp, ".app") || strings.HasSuffix(lp, ".exe")) {
 			continue
 		}
-		if strings.Contains(lp, "myhomeip") || strings.Contains(lp, "sing-box") || strings.Contains(lp, "traffic-box") ||
+		if strings.Contains(lp, "xyhomeip") || strings.Contains(lp, "sing-box") || strings.Contains(lp, "traffic-box") ||
 			(winSysRoot != "" && strings.HasPrefix(lp, winSysRoot)) ||
 			strings.HasPrefix(lp, "/system/library/") || strings.HasPrefix(lp, "/usr/") ||
 			strings.HasPrefix(lp, "/sbin/") || strings.HasPrefix(lp, "/bin/") {

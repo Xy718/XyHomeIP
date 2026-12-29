@@ -1,4 +1,32 @@
 #import <Cocoa/Cocoa.h>
+#include <math.h>
+
+static NSBezierPath *BuildRoundedHexagonPath(CGFloat cx, CGFloat cy, CGFloat radius, CGFloat cornerFrac) {
+    NSPoint pts[6];
+    for (int i = 0; i < 6; i++) {
+        CGFloat ang = (M_PI / 2.0) - (CGFloat)i * (M_PI / 3.0);
+        pts[i] = NSMakePoint(cx + radius * cos(ang), cy + radius * sin(ang));
+    }
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    for (int i = 0; i < 6; i++) {
+        NSPoint prev = pts[(i + 5) % 6];
+        NSPoint curr = pts[i];
+        NSPoint next = pts[(i + 1) % 6];
+
+        NSPoint p1 = NSMakePoint(curr.x + (prev.x - curr.x) * cornerFrac,
+                                 curr.y + (prev.y - curr.y) * cornerFrac);
+        NSPoint p2 = NSMakePoint(curr.x + (next.x - curr.x) * cornerFrac,
+                                 curr.y + (next.y - curr.y) * cornerFrac);
+        if (i == 0) {
+            [path moveToPoint:p1];
+        } else {
+            [path lineToPoint:p1];
+        }
+        [path curveToPoint:p2 controlPoint1:curr controlPoint2:curr];
+    }
+    [path closePath];
+    return path;
+}
 
 static NSImage *RenderIcon(int pixelSize) {
     NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(pixelSize, pixelSize)];
@@ -17,68 +45,80 @@ static NSImage *RenderIcon(int pixelSize) {
     CGContextSaveGState(ctx);
     [cardPath addClip];
 
+    // Deep sapphire-indigo background card gradient
     NSGradient *bgGrad = [[NSGradient alloc] initWithColors:@[
-        [NSColor colorWithCalibratedRed:0.055 green:0.090 blue:0.165 alpha:1.0],
-        [NSColor colorWithCalibratedRed:0.035 green:0.055 blue:0.110 alpha:1.0]
+        [NSColor colorWithCalibratedRed:0.065 green:0.110 blue:0.265 alpha:1.0],
+        [NSColor colorWithCalibratedRed:0.032 green:0.052 blue:0.135 alpha:1.0]
     ]];
-    [bgGrad drawInRect:cardRect angle:-65.0];
+    [bgGrad drawInRect:cardRect angle:-62.0];
 
-    NSPoint auraCenter = NSMakePoint(NSMaxX(cardRect) - cardRect.size.width * 0.22,
-                                     NSMaxY(cardRect) - cardRect.size.height * 0.22);
-    NSGradient *auraGrad = [[NSGradient alloc] initWithColors:@[
-        [NSColor colorWithCalibratedRed:0.06 green:0.72 blue:0.51 alpha:0.34],
-        [NSColor colorWithCalibratedRed:0.06 green:0.72 blue:0.51 alpha:0.0]
+    // Electric sky-cyan top-right aura
+    NSPoint cyanCenter = NSMakePoint(NSMaxX(cardRect) - cardRect.size.width * 0.20,
+                                     NSMaxY(cardRect) - cardRect.size.height * 0.18);
+    NSGradient *cyanAura = [[NSGradient alloc] initWithColors:@[
+        [NSColor colorWithCalibratedRed:0.22 green:0.74 blue:0.97 alpha:0.40],
+        [NSColor colorWithCalibratedRed:0.22 green:0.74 blue:0.97 alpha:0.0]
     ]];
-    [auraGrad drawFromCenter:auraCenter radius:0.0 toCenter:auraCenter radius:cardRect.size.width * 0.75 options:0];
+    [cyanAura drawFromCenter:cyanCenter radius:0.0 toCenter:cyanCenter radius:cardRect.size.width * 0.78 options:0];
+
+    // Indigo-violet bottom-left counter-glow
+    NSPoint indigoCenter = NSMakePoint(NSMinX(cardRect) + cardRect.size.width * 0.18,
+                                       NSMinY(cardRect) + cardRect.size.height * 0.18);
+    NSGradient *indigoAura = [[NSGradient alloc] initWithColors:@[
+        [NSColor colorWithCalibratedRed:0.39 green:0.40 blue:0.95 alpha:0.30],
+        [NSColor colorWithCalibratedRed:0.39 green:0.40 blue:0.95 alpha:0.0]
+    ]];
+    [indigoAura drawFromCenter:indigoCenter radius:0.0 toCenter:indigoCenter radius:cardRect.size.width * 0.70 options:0];
+
     CGContextRestoreGState(ctx);
 
+    // Subtle glass specular rim
     CGFloat rimDx = MAX(0.75, s * 0.002);
     NSBezierPath *rimPath = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(cardRect, rimDx, rimDx)
                                                             xRadius:radius
                                                             yRadius:radius];
     rimPath.lineWidth = MAX(1.0, s * 0.003);
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:0.18] setStroke];
+    [[NSColor colorWithCalibratedRed:0.65 green:0.85 blue:1.0 alpha:0.22] setStroke];
     [rimPath stroke];
 
     CGFloat cx = s * 0.5;
     CGFloat cy = s * 0.5;
     CGFloat u = cardRect.size.width;
 
-    NSBezierPath *shield = [NSBezierPath bezierPath];
-    [shield moveToPoint:NSMakePoint(cx, cy + u * 0.29)];
-    [shield lineToPoint:NSMakePoint(cx + u * 0.23, cy + u * 0.20)];
-    [shield lineToPoint:NSMakePoint(cx + u * 0.23, cy - u * 0.01)];
-    [shield curveToPoint:NSMakePoint(cx, cy - u * 0.30)
-           controlPoint1:NSMakePoint(cx + u * 0.23, cy - u * 0.15)
-           controlPoint2:NSMakePoint(cx + u * 0.12, cy - u * 0.25)];
-    [shield curveToPoint:NSMakePoint(cx - u * 0.23, cy - u * 0.01)
-           controlPoint1:NSMakePoint(cx - u * 0.12, cy - u * 0.25)
-           controlPoint2:NSMakePoint(cx - u * 0.23, cy - u * 0.15)];
-    [shield lineToPoint:NSMakePoint(cx - u * 0.23, cy + u * 0.20)];
-    [shield closePath];
+    // Outer rounded hexagonal routing prism
+    NSBezierPath *hexPath = BuildRoundedHexagonPath(cx, cy, u * 0.315, 0.18);
+    [[NSColor colorWithCalibratedRed:0.22 green:0.74 blue:0.97 alpha:0.13] setFill];
+    [hexPath fill];
+    hexPath.lineWidth = MAX(1.4, u * 0.046);
+    hexPath.lineJoinStyle = NSLineJoinStyleRound;
+    hexPath.lineCapStyle = NSLineCapStyleRound;
+    [[NSColor colorWithCalibratedRed:0.96 green:0.98 blue:1.0 alpha:0.95] setStroke];
+    [hexPath stroke];
 
-    [[NSColor colorWithCalibratedRed:0.06 green:0.72 blue:0.51 alpha:0.16] setFill];
-    [shield fill];
-    shield.lineWidth = MAX(1.5, u * 0.048);
-    shield.lineJoinStyle = NSLineJoinStyleRound;
-    shield.lineCapStyle = NSLineCapStyleRound;
-    [[NSColor colorWithCalibratedWhite:0.98 alpha:0.96] setStroke];
-    [shield stroke];
+    // Inner X-routing cross vectors in electric sky-cyan
+    CGFloat dx = u * 0.130;
+    CGFloat dy = u * 0.130;
+    NSBezierPath *xRoutes = [NSBezierPath bezierPath];
+    [xRoutes moveToPoint:NSMakePoint(cx - dx, cy + dy)];
+    [xRoutes lineToPoint:NSMakePoint(cx + dx, cy - dy)];
+    [xRoutes moveToPoint:NSMakePoint(cx + dx, cy + dy)];
+    [xRoutes lineToPoint:NSMakePoint(cx - dx, cy - dy)];
+    xRoutes.lineWidth = MAX(1.3, u * 0.046);
+    xRoutes.lineCapStyle = NSLineCapStyleRound;
+    xRoutes.lineJoinStyle = NSLineJoinStyleRound;
+    [[NSColor colorWithCalibratedRed:0.24 green:0.78 blue:0.99 alpha:1.0] setStroke];
+    [xRoutes stroke];
 
-    NSBezierPath *roof = [NSBezierPath bezierPath];
-    [roof moveToPoint:NSMakePoint(cx - u * 0.115, cy - u * 0.015)];
-    [roof lineToPoint:NSMakePoint(cx, cy + u * 0.095)];
-    [roof lineToPoint:NSMakePoint(cx + u * 0.115, cy - u * 0.015)];
-    roof.lineWidth = MAX(1.2, u * 0.042);
-    roof.lineJoinStyle = NSLineJoinStyleRound;
-    roof.lineCapStyle = NSLineCapStyleRound;
-    [[NSColor colorWithCalibratedRed:0.20 green:0.85 blue:0.62 alpha:1.0] setStroke];
-    [roof stroke];
+    // Luminous central routing nexus hub (dark separation ring + bright white core)
+    CGFloat haloR = MAX(1.6, u * 0.070);
+    NSBezierPath *halo = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - haloR, cy - haloR, haloR * 2.0, haloR * 2.0)];
+    [[NSColor colorWithCalibratedRed:0.06 green:0.11 blue:0.25 alpha:0.95] setFill];
+    [halo fill];
 
-    CGFloat dotR = MAX(1.2, u * 0.044);
-    NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - dotR, cy - u * 0.085 - dotR, dotR * 2.0, dotR * 2.0)];
-    [[NSColor colorWithCalibratedWhite:1.0 alpha:0.95] setFill];
-    [dot fill];
+    CGFloat coreR = MAX(1.1, u * 0.046);
+    NSBezierPath *core = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - coreR, cy - coreR, coreR * 2.0, coreR * 2.0)];
+    [[NSColor colorWithCalibratedWhite:1.0 alpha:0.98] setFill];
+    [core fill];
 
     [img unlockFocus];
     return img;
@@ -126,7 +166,7 @@ int main(int argc, const char *argv[]) {
 
         NSString *outputICNS = [NSString stringWithUTF8String:argv[1]];
         NSString *tmpRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                             [NSString stringWithFormat:@"myhomeip-icon-%d.iconset", getpid()]];
+                             [NSString stringWithFormat:@"xyhomeip-icon-%d.iconset", getpid()]];
         [fm removeItemAtPath:tmpRoot error:nil];
         [fm createDirectoryAtPath:tmpRoot withIntermediateDirectories:YES attributes:nil error:nil];
 

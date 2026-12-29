@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/procmap"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/procmap"
 )
 
 // SNIBridge receives SOCKS5 connections from sing-box for pinned apps, peeks the initial

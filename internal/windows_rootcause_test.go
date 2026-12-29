@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/singbox"
 )
 
 func TestStrictRouteKeptForPureL3VPNAndValidatedByBothKernels(t *testing.T) {
@@ -71,7 +71,7 @@ func TestStrictRouteKeptForPureL3VPNAndValidatedByBothKernels(t *testing.T) {
 			},
 		},
 	}
-	sbRadmin, err := singbox.BuildConfigWithWorkDir(cfg, envRadmin, true, 24901, 24903, "sec-radmin", "MyHomeIP|198.51.100.1/30", workDir)
+	sbRadmin, err := singbox.BuildConfigWithWorkDir(cfg, envRadmin, true, 24901, 24903, "sec-radmin", "XyHomeIP|198.51.100.1/30", workDir)
 	if err != nil {
 		t.Fatalf("BuildConfigWithWorkDir (Radmin) failed: %v", err)
 	}
@@ -88,13 +88,13 @@ func TestStrictRouteKeptForPureL3VPNAndValidatedByBothKernels(t *testing.T) {
 	for _, r := range rules {
 		inbs, _ := r["inbound"].([]string)
 		ports, _ := r["port"].([]int)
-		if r["action"] == "reject" && len(inbs) == 1 && inbs[0] == "tun-myhomeip" && len(ports) == 1 && ports[0] == 853 {
+		if r["action"] == "reject" && len(inbs) == 1 && inbs[0] == "tun-xyhomeip" && len(ports) == 1 && ports[0] == 853 {
 			foundDoTReject = true
 			break
 		}
 	}
 	if !foundDoTReject {
-		t.Fatal("expected tun-myhomeip port-853 DoT reject rule in Fake-IP TUN mode")
+		t.Fatal("expected tun-xyhomeip port-853 DoT reject rule in Fake-IP TUN mode")
 	}
 
 	rawBytes, err := json.MarshalIndent(sbRadmin, "", "  ")
@@ -116,7 +116,7 @@ func TestStrictRouteKeptForPureL3VPNAndValidatedByBothKernels(t *testing.T) {
 			DNSDomains: []string{"corp.internal"},
 		},
 	}
-	sbCorp, err := singbox.BuildConfigWithWorkDir(cfg, envCorp, true, 24901, 24903, "sec-corp", "MyHomeIP|198.51.100.1/30", workDir)
+	sbCorp, err := singbox.BuildConfigWithWorkDir(cfg, envCorp, true, 24901, 24903, "sec-corp", "XyHomeIP|198.51.100.1/30", workDir)
 	if err != nil {
 		t.Fatalf("BuildConfigWithWorkDir (Corp Split-DNS) failed: %v", err)
 	}

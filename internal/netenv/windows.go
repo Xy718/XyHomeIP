@@ -103,21 +103,21 @@ func IsPrivileged() bool {
 	return r2 != 0 && elevated != 0
 }
 
-// DefaultConfigDir returns %APPDATA%\MyHomeIP on Windows.
+// DefaultConfigDir returns %APPDATA%\XyHomeIP on Windows.
 func DefaultConfigDir(userHome string) string {
 	if userHome != "" {
-		cand := filepath.Join(userHome, "AppData", "Roaming", "MyHomeIP")
+		cand := filepath.Join(userHome, "AppData", "Roaming", "XyHomeIP")
 		if _, err := os.Stat(filepath.Dir(cand)); err == nil {
 			return cand
 		}
 	}
 	if appData := os.Getenv("APPDATA"); appData != "" {
-		return filepath.Join(appData, "MyHomeIP")
+		return filepath.Join(appData, "XyHomeIP")
 	}
 	if userHome == "" {
 		userHome, _ = os.UserHomeDir()
 	}
-	return filepath.Join(userHome, "AppData", "Roaming", "MyHomeIP")
+	return filepath.Join(userHome, "AppData", "Roaming", "XyHomeIP")
 }
 
 const winCreateNoWindow = 0x08000000
@@ -229,7 +229,7 @@ func ListInstalledApps(userHome string) []DiscoveredApp {
 
 	skipNames := []string{
 		"unins", "setup", "update", "crashpad", "crashreporter",
-		"squirrel", "helper", "vc_redist", "dxsetup", "myhomeip", "sing-box", "traffic-box",
+		"squirrel", "helper", "vc_redist", "dxsetup", "xyhomeip", "sing-box", "traffic-box",
 		"createdump", "nacl64",
 	}
 	isNoiseExe := func(baseLower string) bool {
@@ -312,7 +312,7 @@ func ListInstalledApps(userHome string) []DiscoveredApp {
 			lnkTitle := strings.TrimSpace(d.Name()[:len(d.Name())-4])
 			ltLower := strings.ToLower(lnkTitle)
 			if strings.Contains(ltLower, "unins") || strings.Contains(ltLower, "卸载") ||
-				strings.Contains(ltLower, "myhomeip") {
+				strings.Contains(ltLower, "xyhomeip") {
 				return nil
 			}
 			info, iErr := d.Info()
@@ -475,7 +475,7 @@ func ListInstalledApps(userHome string) []DiscoveredApp {
 			if strings.HasPrefix(topLower, "windows") || strings.HasPrefix(topLower, ".") ||
 				topLower == "common files" || topLower == "msbuild" ||
 				topLower == "reference assemblies" || topLower == "microsoft" ||
-				strings.Contains(topLower, "myhomeip") {
+				strings.Contains(topLower, "xyhomeip") {
 				continue
 			}
 			appRoot := filepath.Join(root, topName)
@@ -537,7 +537,7 @@ func readIPForwardRows() []mibIPForwardRow {
 
 func isWindowsVirtualNonPhysicalName(name string) bool {
 	l := strings.ToLower(strings.TrimSpace(name))
-	if l == "" || strings.HasPrefix(l, "myhomeip") || l == "utun99" {
+	if l == "" || strings.HasPrefix(l, "xyhomeip") || l == "utun99" {
 		return true
 	}
 	for _, kw := range []string{
@@ -558,7 +558,7 @@ func isWindowsCandidateVPNInterface(name string, flags net.Flags) (bool, string)
 		return false, ""
 	}
 	l := strings.ToLower(strings.TrimSpace(name))
-	if l == "" || strings.HasPrefix(l, "myhomeip") || l == "utun99" {
+	if l == "" || strings.HasPrefix(l, "xyhomeip") || l == "utun99" {
 		return false, ""
 	}
 	// Exclude hypervisor, WSL, and other proxy TUN adapters
@@ -656,7 +656,7 @@ func detectOtherProxyTUNWindows() string {
 		return ""
 	}
 	for _, ifi := range ifaces {
-		if (ifi.Flags&net.FlagUp) == 0 || strings.HasPrefix(strings.ToLower(ifi.Name), "myhomeip") {
+		if (ifi.Flags&net.FlagUp) == 0 || strings.HasPrefix(strings.ToLower(ifi.Name), "xyhomeip") {
 			continue
 		}
 		ln := strings.ToLower(ifi.Name)
@@ -747,7 +747,7 @@ func detectSubnetsAndVPNTunnelsWindows(rows []mibIPForwardRow, physIfIdx int, ot
 		if (ifi.Flags & net.FlagUp) == 0 {
 			continue
 		}
-		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ifi.Name)), "myhomeip") || (otherProxyTUN != "" && ifi.Name == otherProxyTUN) {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ifi.Name)), "xyhomeip") || (otherProxyTUN != "" && ifi.Name == otherProxyTUN) {
 			continue
 		}
 		isVPN, owner := isWindowsCandidateVPNInterface(ifi.Name, ifi.Flags)
@@ -1121,8 +1121,8 @@ func resolveCurrentWindowsUserID() string {
 	return ""
 }
 
-// RegisterWindowsElevatedDaemonTask creates or updates the MyHomeIP_ElevatedDaemon scheduled task
-// so future MyHomeIP launches can start myhomeipd.exe elevated without repeated UAC prompts.
+// RegisterWindowsElevatedDaemonTask creates or updates the XyHomeIP_ElevatedDaemon scheduled task
+// so future XyHomeIP launches can start xyhomeipd.exe elevated without repeated UAC prompts.
 func RegisterWindowsElevatedDaemonTask(daemonExe, configDir, userHome, singboxBin string) error {
 	cleanExe := filepath.Clean(strings.TrimSpace(daemonExe))
 	if cleanExe == "" || cleanExe == "." {
@@ -1134,7 +1134,7 @@ func RegisterWindowsElevatedDaemonTask(daemonExe, configDir, userHome, singboxBi
 	}
 	xmlText := BuildWindowsElevatedTaskXML(userID, cleanExe, configDir, userHome, singboxBin)
 
-	tmpFile, err := os.CreateTemp("", "myhomeip-task-*.xml")
+	tmpFile, err := os.CreateTemp("", "xyhomeip-task-*.xml")
 	if err != nil {
 		return err
 	}
@@ -1160,7 +1160,7 @@ func RegisterWindowsElevatedDaemonTask(daemonExe, configDir, userHome, singboxBi
 	return nil
 }
 
-// IsWindowsElevatedDaemonTaskRegistered reports whether MyHomeIP_ElevatedDaemon exists in Windows Task Scheduler
+// IsWindowsElevatedDaemonTaskRegistered reports whether XyHomeIP_ElevatedDaemon exists in Windows Task Scheduler
 // and (when expectDaemonExe is non-empty) points to expectDaemonExe.
 func IsWindowsElevatedDaemonTaskRegistered(expectDaemonExe string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
@@ -1183,7 +1183,7 @@ func IsWindowsElevatedDaemonTaskRegistered(expectDaemonExe string) bool {
 	return strings.EqualFold(filepath.Clean(registeredCmd), filepath.Clean(expect))
 }
 
-// RunWindowsElevatedDaemonTask triggers MyHomeIP_ElevatedDaemon silently via Windows Task Scheduler (zero UAC).
+// RunWindowsElevatedDaemonTask triggers XyHomeIP_ElevatedDaemon silently via Windows Task Scheduler (zero UAC).
 func RunWindowsElevatedDaemonTask() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
 	defer cancel()
@@ -1196,7 +1196,7 @@ func RunWindowsElevatedDaemonTask() error {
 	return nil
 }
 
-// UnregisterWindowsElevatedDaemonTask removes MyHomeIP_ElevatedDaemon when the user disables Administrator mode or uninstalls.
+// UnregisterWindowsElevatedDaemonTask removes XyHomeIP_ElevatedDaemon when the user disables Administrator mode or uninstalls.
 func UnregisterWindowsElevatedDaemonTask() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3500*time.Millisecond)
 	defer cancel()

@@ -92,9 +92,9 @@ func TestWindowsTUNLeakGuardLiveWFP(t *testing.T) {
 	}
 
 	// Pick an active non-physical or TUN interface to serve as the synthetic permitted interface for the test,
-	// preferring "MyHomeIP" if currently up so we never interfere with active TUN traffic.
+	// preferring "XyHomeIP" if currently up so we never interfere with active TUN traffic.
 	targetIf := ""
-	if ifi, err := net.InterfaceByName("MyHomeIP"); err == nil && ifi != nil && (ifi.Flags&net.FlagUp) != 0 {
+	if ifi, err := net.InterfaceByName("XyHomeIP"); err == nil && ifi != nil && (ifi.Flags&net.FlagUp) != 0 {
 		targetIf = ifi.Name
 	} else {
 		ifaces, _ := net.Interfaces()
@@ -112,8 +112,8 @@ func TestWindowsTUNLeakGuardLiveWFP(t *testing.T) {
 	localAppData := os.Getenv("LOCALAPPDATA")
 	var allowed []string
 	if localAppData != "" {
-		for _, bin := range []string{"sing-box.exe", "traffic-box.exe", "myhomeipd.exe"} {
-			cand := filepath.Join(localAppData, "Programs", "MyHomeIP", bin)
+		for _, bin := range []string{"sing-box.exe", "traffic-box.exe", "xyhomeipd.exe"} {
+			cand := filepath.Join(localAppData, "Programs", "XyHomeIP", bin)
 			if _, err := os.Stat(cand); err == nil {
 				allowed = append(allowed, cand)
 			}
@@ -134,10 +134,10 @@ func TestWindowsTUNLeakGuardLiveWFP(t *testing.T) {
 		}
 	}()
 
-	// If "MyHomeIP" TUN is the permitted interface, verify an unexempt child process (powershell.exe)
+	// If "XyHomeIP" TUN is the permitted interface, verify an unexempt child process (powershell.exe)
 	// is blocked immediately (WSAEACCES / SocketException) when trying to send direct UDP:53 to 192.168.0.1
 	// or TCP:443 to global IPv6 [2001:4860:4860::8888], while loopback 127.0.0.1 remains permitted.
-	if strings.EqualFold(targetIf, "MyHomeIP") {
+	if strings.EqualFold(targetIf, "XyHomeIP") {
 		ln, lErr := net.Listen("tcp4", "127.0.0.1:0")
 		if lErr != nil {
 			t.Fatal(lErr)

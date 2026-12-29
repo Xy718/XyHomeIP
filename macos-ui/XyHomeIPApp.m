@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#include <math.h>
 #include <unistd.h>
 
 @interface AppIconSchemeHandler : NSObject <WKURLSchemeHandler>
@@ -61,7 +62,7 @@
 @implementation AppDelegate
 
 - (NSString *)configDirPath {
-    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/MyHomeIP"];
+    return [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/XyHomeIP"];
 }
 
 - (NSString *)readAPIToken {
@@ -105,7 +106,7 @@
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:1.5];
     req.HTTPMethod = @"POST";
-    [req setValue:tok forHTTPHeaderField:@"X-MyHomeIP-Token"];
+    [req setValue:tok forHTTPHeaderField:@"X-XyHomeIP-Token"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     req.HTTPBody = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
@@ -128,7 +129,7 @@
 
 - (void)ensureDaemonRunning {
     NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"2.2.2";
-    BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.myhomeip.daemon.plist"];
+    BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
         // Wait briefly if LaunchDaemon is mid-restart (e.g. right after an auto-update swap)
@@ -155,14 +156,14 @@
         return;
     }
     NSString *macOSDir = [[[NSBundle mainBundle] executablePath] stringByDeletingLastPathComponent];
-    NSString *myhomeipdPath = [macOSDir stringByAppendingPathComponent:@"myhomeipd"];
+    NSString *xyhomeipdPath = [macOSDir stringByAppendingPathComponent:@"xyhomeipd"];
     NSString *singboxPath = [macOSDir stringByAppendingPathComponent:@"sing-box"];
     NSString *trafficBoxPath = [macOSDir stringByAppendingPathComponent:@"traffic-box"];
-    if (![[NSFileManager defaultManager] isExecutableFileAtPath:myhomeipdPath]) {
+    if (![[NSFileManager defaultManager] isExecutableFileAtPath:xyhomeipdPath]) {
         return;
     }
     NSTask *task = [[NSTask alloc] init];
-    task.executableURL = [NSURL fileURLWithPath:myhomeipdPath];
+    task.executableURL = [NSURL fileURLWithPath:xyhomeipdPath];
     NSMutableArray<NSString *> *args = [NSMutableArray arrayWithArray:@[
         @"--config-dir", [self configDirPath],
         @"--user-home", NSHomeDirectory()
@@ -186,10 +187,10 @@
     [ucc removeAllUserScripts];
     NSString *tok = [self readAPIToken];
     NSString *js = [NSString stringWithFormat:
-        @"window.__MYHOMEIP_TOKEN__ = \"%@\";\n"
+        @"window.__XYHOMEIP_TOKEN__ = \"%@\";\n"
         "(function(){\n"
-        "  if (window.__myhomeipDragInstalled) return;\n"
-        "  window.__myhomeipDragInstalled = true;\n"
+        "  if (window.__xyhomeipDragInstalled) return;\n"
+        "  window.__xyhomeipDragInstalled = true;\n"
         "  var INTERACTIVE = 'button, a, input, select, textarea, label, [role=\"button\"], [role=\"switch\"], [role=\"combobox\"], [role=\"menuitem\"], [role=\"option\"], [data-no-drag]';\n"
         "  window.addEventListener('mousedown', function(e) {\n"
         "    if (e.button !== 0 || e.ctrlKey) return;\n"
@@ -212,6 +213,51 @@
     [ucc addUserScript:script];
 }
 
+- (NSImage *)buildStatusBarTemplateIcon {
+    NSImage *icon = [NSImage imageWithSize:NSMakeSize(18.0, 18.0) flipped:NO drawingHandler:^BOOL(NSRect dstRect) {
+        CGFloat cx = 9.0;
+        CGFloat cy = 9.0;
+        CGFloat r = 7.2;
+        NSBezierPath *hex = [NSBezierPath bezierPath];
+        for (int i = 0; i < 6; i++) {
+            CGFloat ang = (M_PI / 2.0) - (CGFloat)i * (M_PI / 3.0);
+            NSPoint pt = NSMakePoint(cx + r * cos(ang), cy + r * sin(ang));
+            if (i == 0) {
+                [hex moveToPoint:pt];
+            } else {
+                [hex lineToPoint:pt];
+            }
+        }
+        [hex closePath];
+        hex.lineWidth = 1.55;
+        hex.lineJoinStyle = NSLineJoinStyleRound;
+        [[NSColor blackColor] setStroke];
+        [hex stroke];
+
+        CGFloat d = 3.0;
+        NSBezierPath *xPath = [NSBezierPath bezierPath];
+        [xPath moveToPoint:NSMakePoint(cx - d, cy + d)];
+        [xPath lineToPoint:NSMakePoint(cx - 1.15, cy + 1.15)];
+        [xPath moveToPoint:NSMakePoint(cx + 1.15, cy - 1.15)];
+        [xPath lineToPoint:NSMakePoint(cx + d, cy - d)];
+        [xPath moveToPoint:NSMakePoint(cx + d, cy + d)];
+        [xPath lineToPoint:NSMakePoint(cx + 1.15, cy + 1.15)];
+        [xPath moveToPoint:NSMakePoint(cx - 1.15, cy - 1.15)];
+        [xPath lineToPoint:NSMakePoint(cx - d, cy - d)];
+        xPath.lineWidth = 1.5;
+        xPath.lineCapStyle = NSLineCapStyleRound;
+        [xPath stroke];
+
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(cx - 1.35, cy - 1.35, 2.7, 2.7)];
+        [[NSColor blackColor] setFill];
+        [dot fill];
+        return YES;
+    }];
+    [icon setTemplate:YES];
+    icon.accessibilityDescription = @"XyHomeIP";
+    return icon;
+}
+
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     BOOL silentLaunch = [[[NSProcessInfo processInfo] arguments] containsObject:@"--silent"];
     [NSApp setActivationPolicy:silentLaunch ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
@@ -219,9 +265,7 @@
     [self ensureDaemonRunning];
 
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
-    NSImage *icon = [NSImage imageWithSystemSymbolName:@"house.and.flag.fill" accessibilityDescription:@"MyHomeIP"];
-    [icon setTemplate:YES];
-    self.statusItem.button.image = icon;
+    self.statusItem.button.image = [self buildStatusBarTemplateIcon];
     self.statusItem.button.target = self;
     self.statusItem.button.action = @selector(handleStatusBarClick:);
     [self.statusItem.button sendActionOn:(NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp)];
@@ -240,16 +284,16 @@
                                               styleMask:mask
                                                 backing:NSBackingStoreBuffered
                                                   defer:NO];
-    self.window.title = @"MyHomeIP";
+    self.window.title = @"XyHomeIP";
     self.window.titleVisibility = NSWindowTitleHidden;
     self.window.titlebarAppearsTransparent = YES;
     self.window.movable = YES;
     [self.window setMinSize:NSMakeSize(800, 540)];
     [self.window setReleasedWhenClosed:NO];
-    if (![self.window setFrameUsingName:@"MyHomeIPMainWindow"]) {
+    if (![self.window setFrameUsingName:@"XyHomeIPMainWindow"]) {
         [self.window center];
     }
-    [self.window setFrameAutosaveName:@"MyHomeIPMainWindow"];
+    [self.window setFrameAutosaveName:@"XyHomeIPMainWindow"];
 
     self.webView = [[DraggableWKWebView alloc] initWithFrame:self.window.contentView.bounds configuration:cfg];
     self.webView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -275,7 +319,7 @@
 }
 
 - (BOOL)isAutoStartEnabled {
-    NSString *plist = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/local.myhomeip.app.plist"];
+    NSString *plist = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/local.xyhomeip.app.plist"];
     return [[NSFileManager defaultManager] fileExistsAtPath:plist];
 }
 
@@ -287,7 +331,7 @@
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:4.0];
     req.HTTPMethod = @"POST";
-    [req setValue:tok forHTTPHeaderField:@"X-MyHomeIP-Token"];
+    [req setValue:tok forHTTPHeaderField:@"X-XyHomeIP-Token"];
     [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     NSData *jsonData = [NSJSONSerialization dataWithJSONObject:bodyObj options:0 error:nil];
     req.HTTPBody = jsonData;
@@ -304,7 +348,7 @@
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"http://127.0.0.1:21899/api/tray-state"]
                                                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                    timeoutInterval:0.35];
-    [req setValue:tok forHTTPHeaderField:@"X-MyHomeIP-Token"];
+    [req setValue:tok forHTTPHeaderField:@"X-XyHomeIP-Token"];
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block NSDictionary *result = nil;
     [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
@@ -499,7 +543,7 @@
         [menu addItem:autoItem];
 
         [menu addItem:[NSMenuItem separatorItem]];
-        NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"退出 MyHomeIP" action:@selector(quitApp) keyEquivalent:@"q"];
+        NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"退出 XyHomeIP" action:@selector(quitApp) keyEquivalent:@"q"];
         quitItem.target = self;
         [menu addItem:quitItem];
 
@@ -669,7 +713,7 @@
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
     [mainMenu addItem:appItem];
     NSMenu *appMenu = [[NSMenu alloc] init];
-    [appMenu addItemWithTitle:@"Quit MyHomeIP" action:@selector(terminate:) keyEquivalent:@"q"];
+    [appMenu addItemWithTitle:@"Quit XyHomeIP" action:@selector(terminate:) keyEquivalent:@"q"];
     appItem.submenu = appMenu;
 
     NSMenuItem *editItem = [[NSMenuItem alloc] init];

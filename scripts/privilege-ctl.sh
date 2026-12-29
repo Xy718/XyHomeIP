@@ -2,13 +2,13 @@
 set -euo pipefail
 
 ACTION="${1:-}"
-APP_BUNDLE="${2:-/Applications/MyHomeIP.app}"
+APP_BUNDLE="${2:-/Applications/XyHomeIP.app}"
 CONSOLE_USER="${3:-}"
 CONSOLE_UID="${4:-}"
 CONSOLE_GID="${5:-20}"
 
-PLIST_PATH="/Library/LaunchDaemons/com.myhomeip.daemon.plist"
-PF_ANCHOR="com.apple/250.MyHomeIP"
+PLIST_PATH="/Library/LaunchDaemons/com.xyhomeip.daemon.plist"
+PF_ANCHOR="com.apple/250.XyHomeIP"
 
 if [[ -z "$CONSOLE_USER" ]]; then
   CONSOLE_USER="$(stat -f '%Su' /dev/console)"
@@ -18,10 +18,10 @@ if [[ -z "$CONSOLE_UID" ]]; then
 fi
 
 USER_HOME="$(dscl . -read "/Users/$CONSOLE_USER" NFSHomeDirectory | awk '{print $2}')"
-CONFIG_DIR="$USER_HOME/Library/Application Support/MyHomeIP"
-MYHOMEIPD_BIN="$APP_BUNDLE/Contents/MacOS/myhomeipd"
+CONFIG_DIR="$USER_HOME/Library/Application Support/XyHomeIP"
+XYHOMEIPD_BIN="$APP_BUNDLE/Contents/MacOS/xyhomeipd"
 SINGBOX_BIN="$APP_BUNDLE/Contents/MacOS/sing-box"
-LOG_OUT="/var/log/myhomeip-daemon.log"
+LOG_OUT="/var/log/xyhomeip-daemon.log"
 
 case "$ACTION" in
   install)
@@ -37,10 +37,10 @@ case "$ACTION" in
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>com.myhomeip.daemon</string>
+	<string>com.xyhomeip.daemon</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>$MYHOMEIPD_BIN</string>
+		<string>$XYHOMEIPD_BIN</string>
 		<string>--config-dir</string>
 		<string>$CONFIG_DIR</string>
 		<string>--user-home</string>
@@ -66,7 +66,7 @@ EOF
     chown root:wheel "$PLIST_PATH"
     chmod 644 "$PLIST_PATH"
     launchctl bootstrap system "$PLIST_PATH"
-    launchctl kickstart -k system/com.myhomeip.daemon
+    launchctl kickstart -k system/com.xyhomeip.daemon
     ;;
 
   uninstall)

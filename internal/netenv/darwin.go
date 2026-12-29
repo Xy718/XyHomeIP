@@ -30,7 +30,7 @@ func DefaultConfigDir(userHome string) string {
 	if userHome == "" {
 		userHome, _ = os.UserHomeDir()
 	}
-	return filepath.Join(userHome, "Library", "Application Support", "MyHomeIP")
+	return filepath.Join(userHome, "Library", "Application Support", "XyHomeIP")
 }
 
 // HideSubprocessWindow is a no-op on macOS.
@@ -66,7 +66,7 @@ func ListInstalledApps(userHome string) []DiscoveredApp {
 		if strings.Contains(lower, ".app/contents/") ||
 			strings.Contains(lower, "/library/developer/") ||
 			strings.Contains(lower, "/system/library/") ||
-			strings.Contains(clean, "MyHomeIP") {
+			strings.Contains(clean, "XyHomeIP") {
 			return
 		}
 		if seen[lower] {
@@ -441,7 +441,7 @@ func shouldBypassTunnelDaemonPath(iface, fullPath, otherProxyTUN string) bool {
 	if iface == "utun99" || iface == "utun1024" || fullPath == "" || !strings.HasPrefix(fullPath, "/") {
 		return false
 	}
-	if strings.Contains(fullPath, "/MyHomeIP.app/") {
+	if strings.Contains(fullPath, "/XyHomeIP.app/") {
 		return false
 	}
 	switch fullPath {

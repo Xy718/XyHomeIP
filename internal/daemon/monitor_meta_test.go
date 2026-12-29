@@ -4,9 +4,9 @@ import "testing"
 
 func TestKernelMetaTypeClassification(t *testing.T) {
 	tunSamples := []string{
-		"tun/tun-myhomeip",
-		"tun-myhomeip (TUN)",
-		"TUN-MyHomeIP2 (TUN)",
+		"tun/tun-xyhomeip",
+		"tun-xyhomeip (TUN)",
+		"TUN-XyHomeIP2 (TUN)",
 	}
 	for _, s := range tunSamples {
 		if !isKernelTUNMetaType(s) {

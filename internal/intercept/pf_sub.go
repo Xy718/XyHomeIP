@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-const pfAnchorName = "com.apple/250.MyHomeIP"
+const pfAnchorName = "com.apple/250.XyHomeIP"
 
 type PFManager struct {
 	mu          sync.Mutex

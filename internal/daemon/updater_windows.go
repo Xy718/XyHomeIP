@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"my-home-ip/internal/netenv"
+	"xy-home-ip/internal/netenv"
 )
 
 func buildGHCommand(ctx context.Context, ghBin, userHome string, _ int, extraEnv []string, stripAuthEnv bool, args ...string) *exec.Cmd {
@@ -47,9 +47,9 @@ func extractZipArchive(zipPath, destDir string) error {
 		if strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 			continue
 		}
-		// Strip optional single top-level "MyHomeIP\" folder inside release zip
+		// Strip optional single top-level "XyHomeIP\" folder inside release zip
 		parts := strings.Split(rel, string(filepath.Separator))
-		if len(parts) > 1 && strings.EqualFold(parts[0], "MyHomeIP") {
+		if len(parts) > 1 && strings.EqualFold(parts[0], "XyHomeIP") {
 			rel = filepath.Join(parts[1:]...)
 		}
 		if rel == "." || rel == "" {
@@ -104,7 +104,7 @@ func (u *Updater) resolveWindowsInstallDir() string {
 		return filepath.Dir(exe)
 	}
 	if localAppData := os.Getenv("LOCALAPPDATA"); localAppData != "" {
-		return filepath.Join(localAppData, "Programs", "MyHomeIP")
+		return filepath.Join(localAppData, "Programs", "XyHomeIP")
 	}
 	return "."
 }
@@ -199,13 +199,13 @@ func (u *Updater) installVerifiedZip(_ context.Context, tmpDir, zipPath string, 
 		return u.setPipelineError(fmt.Errorf("解压安装包失败: %w", err))
 	}
 
-	newDaemonBin := filepath.Join(extractDir, "myhomeipd.exe")
-	newUIBin := filepath.Join(extractDir, "MyHomeIP.exe")
+	newDaemonBin := filepath.Join(extractDir, "xyhomeipd.exe")
+	newUIBin := filepath.Join(extractDir, "XyHomeIP.exe")
 	if st, err := os.Stat(newDaemonBin); err != nil || st.IsDir() {
-		return u.setPipelineError(errors.New("更新包结构无效：缺少 myhomeipd.exe"))
+		return u.setPipelineError(errors.New("更新包结构无效：缺少 xyhomeipd.exe"))
 	}
 	if st, err := os.Stat(newUIBin); err != nil || st.IsDir() {
-		return u.setPipelineError(errors.New("更新包结构无效：缺少 MyHomeIP.exe"))
+		return u.setPipelineError(errors.New("更新包结构无效：缺少 XyHomeIP.exe"))
 	}
 
 	u.mu.Lock()
@@ -261,7 +261,7 @@ func (u *Updater) installVerifiedZip(_ context.Context, tmpDir, zipPath string, 
 		// Always spawn the replacement daemon directly when running elevated so Administrator
 		// privileges are seamlessly inherited across in-app updates without dropping to standard mode.
 		if wasPrivileged || !trayNotified {
-			targetDaemon := filepath.Join(installDir, "myhomeipd.exe")
+			targetDaemon := filepath.Join(installDir, "xyhomeipd.exe")
 			daemonCmd := exec.Command(targetDaemon, u.srv.buildDaemonArgs("--wait-port-handoff")...)
 			netenv.HideSubprocessWindow(daemonCmd)
 			_ = daemonCmd.Start()

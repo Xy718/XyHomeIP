@@ -13,7 +13,7 @@ function baseStatus(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
     latest_version: "3.0.10",
     target_version: "3.0.10",
     has_update: true,
-    repo: "NoDeskAI/my-home-ip",
+    repo: "Xy718/XyHomeIP",
     auth_source: "none",
     has_custom_token: false,
     phase: "idle",

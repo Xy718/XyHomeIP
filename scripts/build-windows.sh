@@ -12,13 +12,13 @@ SINGBOX_VERSION="${SINGBOX_VERSION:-1.13.19}"
 WINTUN_VERSION="${WINTUN_VERSION:-0.14.1}"
 CACHE_DIR="$ROOT_DIR/.cache/sing-box-windows-$SINGBOX_VERSION"
 WINTUN_CACHE_DIR="$ROOT_DIR/.cache/wintun-$WINTUN_VERSION"
-STAGE_ROOT="$(mktemp -d /tmp/myhomeip-win-stage.XXXXXX)"
-PNG_TMP="$(mktemp -d /tmp/myhomeip-win-icons.XXXXXX)"
-ICON_GEN_BIN="$(mktemp /tmp/myhomeip-genicon-win.XXXXXX)"
-PAYLOAD_ZIP="$ROOT_DIR/cmd/myhomeip-setup/payload/MyHomeIP-windows-payload.zip"
-WIN_SYSO_TRAY="$ROOT_DIR/cmd/myhomeip-win/rsrc_windows_amd64.syso"
-WIN_SYSO_DAEMON="$ROOT_DIR/cmd/myhomeipd/rsrc_windows_amd64.syso"
-WIN_SYSO_SETUP="$ROOT_DIR/cmd/myhomeip-setup/rsrc_windows_amd64.syso"
+STAGE_ROOT="$(mktemp -d /tmp/xyhomeip-win-stage.XXXXXX)"
+PNG_TMP="$(mktemp -d /tmp/xyhomeip-win-icons.XXXXXX)"
+ICON_GEN_BIN="$(mktemp /tmp/xyhomeip-genicon-win.XXXXXX)"
+PAYLOAD_ZIP="$ROOT_DIR/cmd/xyhomeip-setup/payload/XyHomeIP-windows-payload.zip"
+WIN_SYSO_TRAY="$ROOT_DIR/cmd/xyhomeip-win/rsrc_windows_amd64.syso"
+WIN_SYSO_DAEMON="$ROOT_DIR/cmd/xyhomeipd/rsrc_windows_amd64.syso"
+WIN_SYSO_SETUP="$ROOT_DIR/cmd/xyhomeip-setup/rsrc_windows_amd64.syso"
 
 cleanup() {
   rm -rf "$STAGE_ROOT" "$PNG_TMP" "$ICON_GEN_BIN"
@@ -26,7 +26,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p "$ROOT_DIR/dist" "$CACHE_DIR" "$WINTUN_CACHE_DIR" "$STAGE_ROOT/MyHomeIP"
+mkdir -p "$ROOT_DIR/dist" "$CACHE_DIR" "$WINTUN_CACHE_DIR" "$STAGE_ROOT/XyHomeIP"
 
 if [[ "${SKIP_WEB_BUILD:-0}" != "1" ]]; then
   echo "[1/6] Building Shadcn UI frontend..."
@@ -45,7 +45,7 @@ clang -O2 -fobjc-arc -framework Cocoa "$ROOT_DIR/scripts/gen-icon.m" -o "$ICON_G
 "$ICON_GEN_BIN" --png-dir "$PNG_TMP"
 python3 "$ROOT_DIR/scripts/gen-win-syso.py" \
   --png-dir "$PNG_TMP" \
-  --ico "$STAGE_ROOT/MyHomeIP/AppIcon.ico" \
+  --ico "$STAGE_ROOT/XyHomeIP/AppIcon.ico" \
   --version "$VERSION" \
   --tray-syso "$WIN_SYSO_TRAY" \
   --daemon-syso "$WIN_SYSO_DAEMON" \
@@ -68,7 +68,7 @@ if [[ -z "$TRAFFICBOX_WIN_SRC" || ! -f "$TRAFFICBOX_WIN_SRC" ]]; then
   echo "Error: traffic-box.exe not found (set TRAFFIC_BOX_WIN_BIN or build ../traffic-box for x86_64-pc-windows-gnu)" >&2
   exit 1
 fi
-cp "$TRAFFICBOX_WIN_SRC" "$STAGE_ROOT/MyHomeIP/traffic-box.exe"
+cp "$TRAFFICBOX_WIN_SRC" "$STAGE_ROOT/XyHomeIP/traffic-box.exe"
 
 if [[ ! -f "$WINTUN_CACHE_DIR/wintun.dll" ]]; then
   WT_ARCHIVE="$WINTUN_CACHE_DIR/wintun-${WINTUN_VERSION}.zip"
@@ -77,7 +77,7 @@ if [[ ! -f "$WINTUN_CACHE_DIR/wintun.dll" ]]; then
   unzip -q -j "$WT_ARCHIVE" "wintun/bin/amd64/wintun.dll" -d "$WINTUN_CACHE_DIR"
   rm -f "$WT_ARCHIVE"
 fi
-cp "$WINTUN_CACHE_DIR/wintun.dll" "$STAGE_ROOT/MyHomeIP/wintun.dll"
+cp "$WINTUN_CACHE_DIR/wintun.dll" "$STAGE_ROOT/XyHomeIP/wintun.dll"
 
 if [[ ! -f "$CACHE_DIR/sing-box.exe" ]]; then
   SB_ARCHIVE="$CACHE_DIR/sing-box-${SINGBOX_VERSION}-windows-amd64.zip"
@@ -93,33 +93,33 @@ if [[ ! -f "$CACHE_DIR/sing-box.exe" ]]; then
   unzip -q -j "$SB_ARCHIVE" "*/sing-box.exe" -d "$CACHE_DIR"
   rm -f "$SB_ARCHIVE"
 fi
-cp "$CACHE_DIR/sing-box.exe" "$STAGE_ROOT/MyHomeIP/sing-box.exe"
+cp "$CACHE_DIR/sing-box.exe" "$STAGE_ROOT/XyHomeIP/sing-box.exe"
 
-echo "[4/6] Cross-compiling Windows daemon (myhomeipd.exe) & System Tray UI (MyHomeIP.exe)..."
+echo "[4/6] Cross-compiling Windows daemon (xyhomeipd.exe) & System Tray UI (XyHomeIP.exe)..."
 cd "$ROOT_DIR"
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
   go build -trimpath -ldflags "-w -H=windowsgui" \
-  -o "$STAGE_ROOT/MyHomeIP/myhomeipd.exe" ./cmd/myhomeipd
+  -o "$STAGE_ROOT/XyHomeIP/xyhomeipd.exe" ./cmd/xyhomeipd
 
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
   go build -trimpath -ldflags "-w -H=windowsgui -X main.appVersion=${VERSION}" \
-  -o "$STAGE_ROOT/MyHomeIP/MyHomeIP.exe" ./cmd/myhomeip-win
+  -o "$STAGE_ROOT/XyHomeIP/XyHomeIP.exe" ./cmd/xyhomeip-win
 
-PORTABLE_ZIP="$ROOT_DIR/dist/MyHomeIP-v${VERSION}-windows-amd64.zip"
+PORTABLE_ZIP="$ROOT_DIR/dist/XyHomeIP-v${VERSION}-windows-amd64.zip"
 rm -f "$PORTABLE_ZIP"
 echo "[5/6] Packaging portable archive: $(basename "$PORTABLE_ZIP")..."
 (
   cd "$STAGE_ROOT"
-  zip -9 -q -r "$PORTABLE_ZIP" MyHomeIP
+  zip -9 -q -r "$PORTABLE_ZIP" XyHomeIP
 )
 
-SETUP_EXE="$ROOT_DIR/dist/MyHomeIP-v${VERSION}-windows-amd64-setup.exe"
+SETUP_EXE="$ROOT_DIR/dist/XyHomeIP-v${VERSION}-windows-amd64-setup.exe"
 rm -f "$SETUP_EXE"
 echo "[6/6] Compiling self-contained Windows one-click installer: $(basename "$SETUP_EXE")..."
 cp "$PORTABLE_ZIP" "$PAYLOAD_ZIP"
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 \
   go build -trimpath -ldflags "-w -H=windowsgui -X main.setupVersion=${VERSION}" \
-  -o "$SETUP_EXE" ./cmd/myhomeip-setup
+  -o "$SETUP_EXE" ./cmd/xyhomeip-setup
 
 echo "Windows build complete:"
 ls -lh "$PORTABLE_ZIP" "$SETUP_EXE"

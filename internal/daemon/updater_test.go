@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
 func TestParseGHDeviceFlowLineAndEnvFilter(t *testing.T) {
@@ -119,10 +119,10 @@ exit 1
 			"draft": false,
 			"prerelease": false,
 			"published_at": "2026-12-07T08:00:00Z",
-			"html_url": "https://github.com/NoDeskAI/my-home-ip/releases/tag/v9.9.1",
+			"html_url": "https://github.com/Xy718/XyHomeIP/releases/tag/v9.9.1",
 			"assets": [
-				{"id": 1, "name": "MyHomeIP-v9.9.1-macos-arm64.zip", "url": "http://127.0.0.1/a.zip", "size": 1024},
-				{"id": 2, "name": "MyHomeIP-v9.9.1-windows-amd64.zip", "url": "http://127.0.0.1/b.zip", "size": 1024}
+				{"id": 1, "name": "XyHomeIP-v9.9.1-macos-arm64.zip", "url": "http://127.0.0.1/a.zip", "size": 1024},
+				{"id": 2, "name": "XyHomeIP-v9.9.1-windows-amd64.zip", "url": "http://127.0.0.1/b.zip", "size": 1024}
 			]
 		}]`))
 	}))
@@ -134,7 +134,7 @@ exit 1
 	}
 	srv := NewServer(store, "", tmpDir)
 	defer srv.Shutdown()
-	srv.Updater().ConfigureForTest(ghAPISrv.URL, filepath.Join(tmpDir, "MyHomeIP.app"))
+	srv.Updater().ConfigureForTest(ghAPISrv.URL, filepath.Join(tmpDir, "XyHomeIP.app"))
 	srv.Updater().SetGHBinaryForTest(mockGH)
 
 	apiSrv := httptest.NewServer(srv.Handler())
@@ -143,7 +143,7 @@ exit 1
 	call := func(method, path string) (int, UpdateStatus) {
 		t.Helper()
 		req, _ := http.NewRequest(method, apiSrv.URL+path, nil)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		resp, reqErr := http.DefaultClient.Do(req)
 		if reqErr != nil {
 			t.Fatal(reqErr)
@@ -213,7 +213,7 @@ func TestSanitizeUpdateErrorAndDigestFallback(t *testing.T) {
 	}
 
 	wantDigest := "0d8dba40fd592848f9b3e1880889a8f382b7342c92a5353b218be23bb3fffb19"
-	got := parseExpectedSHA256("", "MyHomeIP-v2.2.17-windows-amd64.zip", "sha256:"+wantDigest)
+	got := parseExpectedSHA256("", "XyHomeIP-v2.2.17-windows-amd64.zip", "sha256:"+wantDigest)
 	if got != wantDigest {
 		t.Fatalf("expected fallback to GitHub API sha256 digest %q, got %q", wantDigest, got)
 	}
@@ -221,32 +221,32 @@ func TestSanitizeUpdateErrorAndDigestFallback(t *testing.T) {
 
 func TestSelectMatchingZipAssetDualPlatformRelease(t *testing.T) {
 	assets := []ghReleaseAsset{
-		{ID: 1, Name: "MyHomeIP-v2.2.14-macos-arm64.dmg", Size: 100},
-		{ID: 2, Name: "MyHomeIP-v2.2.14-macos-arm64.zip", Size: 200},
-		{ID: 3, Name: "MyHomeIP-v2.2.14-windows-amd64.zip", Size: 300},
-		{ID: 4, Name: "MyHomeIP-v2.2.14-windows-amd64-setup.exe", Size: 400},
+		{ID: 1, Name: "XyHomeIP-v2.2.14-macos-arm64.dmg", Size: 100},
+		{ID: 2, Name: "XyHomeIP-v2.2.14-macos-arm64.zip", Size: 200},
+		{ID: 3, Name: "XyHomeIP-v2.2.14-windows-amd64.zip", Size: 300},
+		{ID: 4, Name: "XyHomeIP-v2.2.14-windows-amd64-setup.exe", Size: 400},
 		{ID: 5, Name: "SHA256SUMS.txt", Size: 50},
 	}
 
 	macArm, sums, ok := SelectMatchingZipAssetForOS(assets, "darwin", "arm64")
-	if !ok || sums == nil || macArm.Name != "MyHomeIP-v2.2.14-macos-arm64.zip" {
+	if !ok || sums == nil || macArm.Name != "XyHomeIP-v2.2.14-macos-arm64.zip" {
 		t.Fatalf("darwin/arm64 mismatch: ok=%v asset=%q sums=%v", ok, macArm.Name, sums)
 	}
 
 	// Even on an Intel Mac (darwin/amd64), it must NEVER accidentally select windows-amd64.zip!
 	macIntel, _, ok := SelectMatchingZipAssetForOS(assets, "darwin", "amd64")
-	if !ok || macIntel.Name != "MyHomeIP-v2.2.14-macos-arm64.zip" {
+	if !ok || macIntel.Name != "XyHomeIP-v2.2.14-macos-arm64.zip" {
 		t.Fatalf("darwin/amd64 should fall back to macOS zip (never windows zip), got ok=%v asset=%q", ok, macIntel.Name)
 	}
 
 	winAmd, sumsWin, ok := SelectMatchingZipAssetForOS(assets, "windows", "amd64")
-	if !ok || sumsWin == nil || winAmd.Name != "MyHomeIP-v2.2.14-windows-amd64.zip" {
+	if !ok || sumsWin == nil || winAmd.Name != "XyHomeIP-v2.2.14-windows-amd64.zip" {
 		t.Fatalf("windows/amd64 mismatch: ok=%v asset=%q sums=%v", ok, winAmd.Name, sumsWin)
 	}
 
 	// Windows client checking an older macOS-only release must report ok=false instead of downloading macOS .app!
 	macOnly := []ghReleaseAsset{
-		{ID: 10, Name: "MyHomeIP-v2.2.13-macos-arm64.zip", Size: 200},
+		{ID: 10, Name: "XyHomeIP-v2.2.13-macos-arm64.zip", Size: 200},
 	}
 	if _, _, winOnMacOnly := SelectMatchingZipAssetForOS(macOnly, "windows", "amd64"); winOnMacOnly {
 		t.Fatalf("windows/amd64 must reject macOS-only release zip")
@@ -275,7 +275,7 @@ func TestSystemCacheMeasureAndClearPreservesConfig(t *testing.T) {
 	defer apiSrv.Close()
 
 	reqGet, _ := http.NewRequest(http.MethodGet, apiSrv.URL+"/api/system/cache", nil)
-	reqGet.Header.Set("X-MyHomeIP-Token", store.Token())
+	reqGet.Header.Set("X-XyHomeIP-Token", store.Token())
 	respGet, err := http.DefaultClient.Do(reqGet)
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +291,7 @@ func TestSystemCacheMeasureAndClearPreservesConfig(t *testing.T) {
 	}
 
 	reqPost, _ := http.NewRequest(http.MethodPost, apiSrv.URL+"/api/system/cache", nil)
-	reqPost.Header.Set("X-MyHomeIP-Token", store.Token())
+	reqPost.Header.Set("X-XyHomeIP-Token", store.Token())
 	respPost, err := http.DefaultClient.Do(reqPost)
 	if err != nil {
 		t.Fatal(err)
@@ -336,11 +336,11 @@ func buildTestAppZip(t *testing.T, daemonPayload string) ([]byte, string) {
 		}
 	}
 	if runtime.GOOS == "windows" {
-		addFile("MyHomeIP/myhomeipd.exe", daemonPayload)
-		addFile("MyHomeIP/MyHomeIP.exe", "ui-"+daemonPayload)
+		addFile("XyHomeIP/xyhomeipd.exe", daemonPayload)
+		addFile("XyHomeIP/XyHomeIP.exe", "ui-"+daemonPayload)
 	} else {
-		addFile("MyHomeIP.app/Contents/MacOS/myhomeipd", daemonPayload)
-		addFile("MyHomeIP.app/Contents/MacOS/MyHomeIP", "ui-"+daemonPayload)
+		addFile("XyHomeIP.app/Contents/MacOS/xyhomeipd", daemonPayload)
+		addFile("XyHomeIP.app/Contents/MacOS/XyHomeIP", "ui-"+daemonPayload)
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
@@ -352,20 +352,20 @@ func buildTestAppZip(t *testing.T, daemonPayload string) ([]byte, string) {
 
 func TestMultiVersionDeltaAndTargetVersionInstall(t *testing.T) {
 	tmpDir := t.TempDir()
-	targetApp := filepath.Join(tmpDir, "MyHomeIP.app")
+	targetApp := filepath.Join(tmpDir, "XyHomeIP.app")
 	if runtime.GOOS == "windows" {
-		targetApp = filepath.Join(tmpDir, "MyHomeIP")
+		targetApp = filepath.Join(tmpDir, "XyHomeIP")
 		if err := os.MkdirAll(targetApp, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.WriteFile(filepath.Join(targetApp, "myhomeipd.exe"), []byte("ver-1.0.1"), 0o755)
-		_ = os.WriteFile(filepath.Join(targetApp, "MyHomeIP.exe"), []byte("ui-ver-1.0.1"), 0o755)
+		_ = os.WriteFile(filepath.Join(targetApp, "xyhomeipd.exe"), []byte("ver-1.0.1"), 0o755)
+		_ = os.WriteFile(filepath.Join(targetApp, "XyHomeIP.exe"), []byte("ui-ver-1.0.1"), 0o755)
 	} else {
 		if err := os.MkdirAll(filepath.Join(targetApp, "Contents/MacOS"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/myhomeipd"), []byte("ver-1.0.1"), 0o755)
-		_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/MyHomeIP"), []byte("ui-ver-1.0.1"), 0o755)
+		_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/xyhomeipd"), []byte("ver-1.0.1"), 0o755)
+		_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/XyHomeIP"), []byte("ui-ver-1.0.1"), 0o755)
 	}
 
 	zips := map[string][]byte{}
@@ -378,9 +378,9 @@ func TestMultiVersionDeltaAndTargetVersionInstall(t *testing.T) {
 
 	assetNameFor := func(v string) string {
 		if runtime.GOOS == "windows" {
-			return "MyHomeIP-v" + v + "-windows-amd64.zip"
+			return "XyHomeIP-v" + v + "-windows-amd64.zip"
 		}
-		return "MyHomeIP-v" + v + "-macos-arm64.zip"
+		return "XyHomeIP-v" + v + "-macos-arm64.zip"
 	}
 
 	var srvURL string
@@ -443,7 +443,7 @@ func TestMultiVersionDeltaAndTargetVersionInstall(t *testing.T) {
 			rdr = strings.NewReader(body)
 		}
 		req, _ := http.NewRequest(method, apiSrv.URL+path, rdr)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -486,9 +486,9 @@ func TestMultiVersionDeltaAndTargetVersionInstall(t *testing.T) {
 	if codeMid != http.StatusOK {
 		t.Fatalf("expected 200 installing target_version 1.0.3, got %d: %s", codeMid, string(rawMid))
 	}
-	daemonFile := filepath.Join(targetApp, "Contents/MacOS/myhomeipd")
+	daemonFile := filepath.Join(targetApp, "Contents/MacOS/xyhomeipd")
 	if runtime.GOOS == "windows" {
-		daemonFile = filepath.Join(targetApp, "myhomeipd.exe")
+		daemonFile = filepath.Join(targetApp, "xyhomeipd.exe")
 	}
 	installedBytes, err := os.ReadFile(daemonFile)
 	if err != nil || string(installedBytes) != "daemon-v1.0.3" {
@@ -542,12 +542,12 @@ func TestUpdaterSingleFlightSnapshotZeroSubprocessDuringDownloadAndActiveCheckGu
 	}
 
 	tmpDir := t.TempDir()
-	targetApp := filepath.Join(tmpDir, "MyHomeIP.app")
+	targetApp := filepath.Join(tmpDir, "XyHomeIP.app")
 	if err := os.MkdirAll(filepath.Join(targetApp, "Contents/MacOS"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/myhomeipd"), []byte("ver-2.3.0"), 0o755)
-	_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/MyHomeIP"), []byte("ui-ver-2.3.0"), 0o755)
+	_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/xyhomeipd"), []byte("ver-2.3.0"), 0o755)
+	_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/XyHomeIP"), []byte("ui-ver-2.3.0"), 0o755)
 
 	// Slow mock `gh` binary simulating an expired macOS Keychain token (250ms per invocation, exit 1).
 	ghCallsLog := filepath.Join(tmpDir, "gh_calls.log")
@@ -604,7 +604,7 @@ func TestUpdaterSingleFlightSnapshotZeroSubprocessDuringDownloadAndActiveCheckGu
 					Assets: []ghReleaseAsset{
 						{
 							ID:                 1,
-							Name:               "MyHomeIP-v3.0.10-macos-arm64.zip",
+							Name:               "XyHomeIP-v3.0.10-macos-arm64.zip",
 							URL:                srvURL + "/download/v3.0.10.zip",
 							BrowserDownloadURL: srvURL + "/download/v3.0.10.zip",
 							Size:               int64(len(zipRaw)),
@@ -654,7 +654,7 @@ func TestUpdaterSingleFlightSnapshotZeroSubprocessDuringDownloadAndActiveCheckGu
 
 	getUpdate := func() (UpdateStatus, string) {
 		req, _ := http.NewRequest(http.MethodGet, apiSrv.URL+"/api/update", nil)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		resp, reqErr := http.DefaultClient.Do(req)
 		if reqErr != nil {
 			t.Fatal(reqErr)

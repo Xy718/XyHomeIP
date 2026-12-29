@@ -2,8 +2,8 @@
 
 package intercept
 
-// PFManager is a no-op on Windows because MyHomeIP directly manages Windows Internet Settings
-// System Proxy (127.0.0.1:21900) and sing-box WinTun ("MyHomeIP" virtual adapter).
+// PFManager is a no-op on Windows because XyHomeIP directly manages Windows Internet Settings
+// System Proxy (127.0.0.1:21900) and sing-box WinTun ("XyHomeIP" virtual adapter).
 type PFManager struct{}
 
 func NewPFManager() *PFManager {

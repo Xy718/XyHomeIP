@@ -29,9 +29,9 @@ import (
 	"sync"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
 )
 
 // HighPriorityTUNRoutes strictly out-prioritize Mihomo/Clash auto-route CIDRs
@@ -245,8 +245,8 @@ func IsSameDirSingBoxExecutable(candidatePath, targetDir string) bool {
 		strings.HasPrefix(candBase, "traffic-box.old")
 }
 
-// IsSameDirDaemonExecutable reports whether candidatePath points to myhomeipd (including Windows
-// renamed myhomeipd.exe.old* in-memory binaries) inside targetDir, normalizing mixed slashes and case.
+// IsSameDirDaemonExecutable reports whether candidatePath points to xyhomeipd (including Windows
+// renamed xyhomeipd.exe.old* in-memory binaries) inside targetDir, normalizing mixed slashes and case.
 func IsSameDirDaemonExecutable(candidatePath, targetDir string) bool {
 	cand := strings.TrimSpace(strings.ReplaceAll(candidatePath, `\`, "/"))
 	dir := strings.TrimSpace(strings.ReplaceAll(targetDir, `\`, "/"))
@@ -264,10 +264,10 @@ func IsSameDirDaemonExecutable(candidatePath, targetDir string) bool {
 	if !strings.EqualFold(candDir, dir) {
 		return false
 	}
-	return candBase == "myhomeipd.exe" ||
-		candBase == "myhomeipd" ||
-		strings.HasPrefix(candBase, "myhomeipd.exe.old") ||
-		strings.HasPrefix(candBase, "myhomeipd.old")
+	return candBase == "xyhomeipd.exe" ||
+		candBase == "xyhomeipd" ||
+		strings.HasPrefix(candBase, "xyhomeipd.exe.old") ||
+		strings.HasPrefix(candBase, "xyhomeipd.old")
 }
 
 func isIPv4AssignedLocally(wantIP string) bool {
@@ -312,14 +312,14 @@ func SelectCleanTUNSubnet(current string, alive bool, isAssigned func(ip string)
 	return "198.51.100.1/30"
 }
 
-var knownMyHomeIPTUNNames = []string{
-	"MyHomeIP",
-	"MyHomeIP-Tun1",
-	"MyHomeIP-Tun2",
-	"MyHomeIP-Tun3",
-	"MyHomeIP2",
-	"MyHomeIP3",
-	"MyHomeIP4",
+var knownXyHomeIPTUNNames = []string{
+	"XyHomeIP",
+	"XyHomeIP-Tun1",
+	"XyHomeIP-Tun2",
+	"XyHomeIP-Tun3",
+	"XyHomeIP2",
+	"XyHomeIP3",
+	"XyHomeIP4",
 }
 
 // ComputeSingTunWindowsGUID reproduces SagerNet/sing-tun's deterministic Windows WinTun device GUID
@@ -337,10 +337,10 @@ func ComputeSingTunWindowsGUID(name string) string {
 	)
 }
 
-// IsMyHomeIPWinTunDevice reports whether a Windows SetupAPI network device node is a MyHomeIP-owned
-// WinTun virtual adapter (either by MyHomeIP* friendly name or by exact deterministic sing-tun SWD\WINTUN GUID).
+// IsXyHomeIPWinTunDevice reports whether a Windows SetupAPI network device node is a XyHomeIP-owned
+// WinTun virtual adapter (either by XyHomeIP* friendly name or by exact deterministic sing-tun SWD\WINTUN GUID).
 // Strictly ignores all non-WinTun adapters and third-party WinTun instances (Tailscale, Clash, WireGuard, etc.).
-func IsMyHomeIPWinTunDevice(instanceID, hardwareID, friendlyName, deviceDesc string) bool {
+func IsXyHomeIPWinTunDevice(instanceID, hardwareID, friendlyName, deviceDesc string) bool {
 	instLower := strings.ToLower(strings.TrimSpace(instanceID))
 	hwLower := strings.ToLower(strings.TrimSpace(hardwareID))
 	friendlyLower := strings.ToLower(strings.TrimSpace(friendlyName))
@@ -352,14 +352,14 @@ func IsMyHomeIPWinTunDevice(instanceID, hardwareID, friendlyName, deviceDesc str
 	if !isWinTun {
 		return false
 	}
-	if strings.HasPrefix(friendlyLower, "myhomeip") {
+	if strings.HasPrefix(friendlyLower, "xyhomeip") {
 		return true
 	}
 	// Legacy traffic-box v1.0.0..v1.0.3 static WinTun adapter GUID on Windows
 	if strings.Contains(instLower, "74726166-6669-6362-6f78-000120260300") {
 		return true
 	}
-	for _, cand := range knownMyHomeIPTUNNames {
+	for _, cand := range knownXyHomeIPTUNNames {
 		bareGUID := strings.Trim(ComputeSingTunWindowsGUID(cand), "{}")
 		if bareGUID != "" && strings.Contains(instLower, bareGUID) {
 			return true
@@ -372,7 +372,7 @@ func IsMyHomeIPWinTunDevice(instanceID, hardwareID, friendlyName, deviceDesc str
 // Each name hashes to a distinct sing-tun deterministic SWD\WINTUN GUID, allowing automatic
 // self-healing rotation if an earlier force-killed process wedged a previous GUID in Windows PnP.
 func BuildWindowsTUNCandidates(preferred string) []string {
-	base := []string{"MyHomeIP", "MyHomeIP-Tun1", "MyHomeIP-Tun2", "MyHomeIP-Tun3"}
+	base := []string{"XyHomeIP", "XyHomeIP-Tun1", "XyHomeIP-Tun2", "XyHomeIP-Tun3"}
 	pref := strings.TrimSpace(preferred)
 	if pref == "" {
 		return base
@@ -549,7 +549,7 @@ func ProbeKernelBinaryVersion(binPath string) string {
 }
 
 // FindKernelBinary locates the executable for a specific proxy kernel ("traffic-box" or "sing-box"),
-// prioritizing the sibling directory of hintPath (e.g. /Applications/MyHomeIP.app/Contents/MacOS or Windows installDir).
+// prioritizing the sibling directory of hintPath (e.g. /Applications/XyHomeIP.app/Contents/MacOS or Windows installDir).
 func FindKernelBinary(coreName, hintPath string) string {
 	core := model.EngineCoreTrafficBox
 	if strings.EqualFold(strings.TrimSpace(coreName), model.EngineCoreSingBox) {
@@ -586,7 +586,7 @@ func FindKernelBinary(coreName, hintPath string) string {
 		candidates = append(candidates, binName)
 	} else {
 		candidates = append(candidates,
-			filepath.Join("/Applications/MyHomeIP.app/Contents/MacOS", binName),
+			filepath.Join("/Applications/XyHomeIP.app/Contents/MacOS", binName),
 			filepath.Join("/opt/homebrew/bin", binName),
 			filepath.Join("/usr/local/bin", binName),
 		)
@@ -728,7 +728,7 @@ func SingBoxStartupTimeout(goos string, withTUN bool) time.Duration {
 	return 4 * time.Second
 }
 
-// TUNInterfaceName returns the active or platform-default TUN adapter name ("utun99" on macOS, "MyHomeIP" on Windows).
+// TUNInterfaceName returns the active or platform-default TUN adapter name ("utun99" on macOS, "XyHomeIP" on Windows).
 func (m *Manager) TUNInterfaceName() string {
 	m.stateMu.RLock()
 	name := strings.TrimSpace(m.tunIfName)
@@ -737,7 +737,7 @@ func (m *Manager) TUNInterfaceName() string {
 		return name
 	}
 	if runtime.GOOS == "windows" {
-		return "MyHomeIP"
+		return "XyHomeIP"
 	}
 	return "utun99"
 }
@@ -1181,7 +1181,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	}
 
 	// Parse custom TUN interface & subnet and evaluate active Residential / Clash TUN state AHEAD of
-	// ip_is_private so DNS packets sent into tun-myhomeip (including the RFC 5737 synthetic TUN peer IP
+	// ip_is_private so DNS packets sent into tun-xyhomeip (including the RFC 5737 synthetic TUN peer IP
 	// 198.51.100.2:53, where ip_is_private evaluates to true in sing-box 1.13!) are always hijacked by
 	// sing-box's DNS engine instead of leaking out direct-nic onto the physical ISP network.
 	tunSpec := strings.TrimSpace(customTUNName)
@@ -1196,7 +1196,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	if tunIfName == "" {
 		tunIfName = "utun99"
 		if runtime.GOOS == "windows" {
-			tunIfName = "MyHomeIP"
+			tunIfName = "XyHomeIP"
 		}
 	}
 
@@ -1351,19 +1351,19 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		}
 		tunFakeIPDNSRules = append(tunFakeIPDNSRules,
 			map[string]any{
-				"inbound":    []string{"tun-myhomeip"},
+				"inbound":    []string{"tun-xyhomeip"},
 				"query_type": []string{"HTTPS", "SVCB"},
 				"action":     "predefined",
 				"rcode":      "NOERROR",
 			},
 			map[string]any{
-				"inbound":    []string{"tun-myhomeip"},
+				"inbound":    []string{"tun-xyhomeip"},
 				"query_type": []string{"A", "AAAA"},
 				"server":     "dns-fakeip",
 			},
 		)
 		// Insert FakeIP rules right after corporate VPN Split-DNS & user bypassDomains (ahead of pinned/series/clash DNS rules),
-		// while myhomeipd and Forced-Direct BypassApps are prepended ahead of everything below.
+		// while xyhomeipd and Forced-Direct BypassApps are prepended ahead of everything below.
 		insertPos := 0
 		for insertPos < len(dnsRules) {
 			srv, _ := dnsRules[insertPos]["server"].(string)
@@ -1407,7 +1407,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		if wantTUN {
 			if len(userBypassProcNames) > 0 {
 				routeRules = append(routeRules, map[string]any{
-					"inbound":      []string{"tun-myhomeip"},
+					"inbound":      []string{"tun-xyhomeip"},
 					"process_name": userBypassProcNames,
 					"ip_cidr":      []string{tunSubnet},
 					"port":         []int{53},
@@ -1416,7 +1416,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 			}
 			if len(userBypassPathRegexes) > 0 {
 				routeRules = append(routeRules, map[string]any{
-					"inbound":            []string{"tun-myhomeip"},
+					"inbound":            []string{"tun-xyhomeip"},
 					"process_path_regex": userBypassPathRegexes,
 					"ip_cidr":            []string{tunSubnet},
 					"port":               []int{53},
@@ -1444,14 +1444,14 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	if wantTUN {
 		if len(domGroups) > 0 || clashNeedTUN {
 			routeRules = append(routeRules, map[string]any{
-				"inbound": []string{"tun-myhomeip"},
+				"inbound": []string{"tun-xyhomeip"},
 				"port":    []int{53},
 				"action":  "hijack-dns",
 			})
 			if useFakeIP {
-				// Reject opportunistic RFC 7858 DNS-over-TLS (port 853) on tun-myhomeip so clients fall back to port-53 Fake-IP hijack.
+				// Reject opportunistic RFC 7858 DNS-over-TLS (port 853) on tun-xyhomeip so clients fall back to port-53 Fake-IP hijack.
 				routeRules = append(routeRules, map[string]any{
-					"inbound": []string{"tun-myhomeip"},
+					"inbound": []string{"tun-xyhomeip"},
 					"port":    []int{853},
 					"action":  "reject",
 				})
@@ -1460,7 +1460,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 			// Pinned-App-only TUN mode: answer OS DNS queries sent to the synthetic TUN peer IP (198.51.100.2:53)
 			// without globally hijacking unconfigured apps' direct queries to external DNS servers.
 			routeRules = append(routeRules, map[string]any{
-				"inbound": []string{"tun-myhomeip"},
+				"inbound": []string{"tun-xyhomeip"},
 				"ip_cidr": []string{tunSubnet},
 				"port":    []int{53},
 				"action":  "hijack-dns",
@@ -1500,14 +1500,14 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	if wantTUN {
 		routeRules = append(routeRules,
 			map[string]any{
-				"inbound":  []string{"tun-myhomeip"},
+				"inbound":  []string{"tun-xyhomeip"},
 				"network":  []string{"icmp"},
 				"action":   "resolve",
 				"server":   "dns-direct",
 				"strategy": "ipv4_only",
 			},
 			map[string]any{
-				"inbound":  []string{"tun-myhomeip"},
+				"inbound":  []string{"tun-xyhomeip"},
 				"network":  []string{"icmp"},
 				"outbound": "direct-nic",
 			},
@@ -1517,7 +1517,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	if wantTUN && (len(domGroups) > 0 || clashNeedTUN) {
 		routeRules = append(routeRules,
 			map[string]any{
-				"inbound": []string{"tun-myhomeip"},
+				"inbound": []string{"tun-xyhomeip"},
 				"network": []string{"tcp", "udp"},
 				"port":    []int{80, 443},
 				"action":  "sniff",
@@ -1525,7 +1525,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		)
 		if len(bypassDomains) > 0 {
 			routeRules = append(routeRules, map[string]any{
-				"inbound":       []string{"tun-myhomeip"},
+				"inbound":       []string{"tun-xyhomeip"},
 				"domain_suffix": bypassDomains,
 				"outbound":      "direct-nic",
 			})
@@ -1869,26 +1869,26 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	}
 
 	if wantTUN {
-		// Prevent myhomeipd's own direct outbound sockets (such as Dispatcher's forced-direct bypass dials)
-		// from looping back into tun-myhomeip, without affecting Dispatcher -> in-clash loopback traffic.
-		daemonTUNNames := []string{"myhomeipd", "myhomeipd.exe"}
+		// Prevent xyhomeipd's own direct outbound sockets (such as Dispatcher's forced-direct bypass dials)
+		// from looping back into tun-xyhomeip, without affecting Dispatcher -> in-clash loopback traffic.
+		daemonTUNNames := []string{"xyhomeipd", "xyhomeipd.exe"}
 		routeRules = append([]map[string]any{
 			{
-				"inbound":      []string{"tun-myhomeip"},
+				"inbound":      []string{"tun-xyhomeip"},
 				"process_name": daemonTUNNames,
 				"ip_cidr":      []string{tunSubnet},
 				"port":         []int{53},
 				"action":       "hijack-dns",
 			},
 			{
-				"inbound":      []string{"tun-myhomeip"},
+				"inbound":      []string{"tun-xyhomeip"},
 				"process_name": daemonTUNNames,
 				"outbound":     "direct-nic",
 			},
 		}, routeRules...)
 		dnsRules = append([]map[string]any{
 			{
-				"inbound":      []string{"tun-myhomeip"},
+				"inbound":      []string{"tun-xyhomeip"},
 				"process_name": daemonTUNNames,
 				"server":       "dns-direct",
 			},
@@ -1896,14 +1896,14 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 
 		// On Windows (when no corporate Split-DNS VPN adapter is active and general Clash / Series Domain TUN
 		// routing is enabled), enable sing-tun's dynamic WFP strict_route filters ("block ipv4 dns", "block ipv6 dns",
-		// "block ipv6" on non-TUN interfaces while permitting sing-box.exe and tun-myhomeip) so Windows Dnscache SMHNR
+		// "block ipv6" on non-TUN interfaces while permitting sing-box.exe and tun-xyhomeip) so Windows Dnscache SMHNR
 		// cannot leak parallel plaintext DNS queries out physical Wi-Fi/Ethernet (192.168.x.1:53 / fe80::...:53) to GFW.
 		// Pure L3 virtual LANs without custom DNS (such as Radmin VPN / ZeroTier) keep strict_route enabled.
 		strictRoute := runtime.GOOS == "windows" && !netenv.HasSplitDNSVPNTunnels(env.VPNTunnels) && (clashNeedTUN || len(domGroups) > 0)
 		inbounds = append([]map[string]any{
 			{
 				"type":                  "tun",
-				"tag":                   "tun-myhomeip",
+				"tag":                   "tun-xyhomeip",
 				"interface_name":        tunIfName,
 				"address":               []string{tunSubnet},
 				"mtu":                   1500,
@@ -2642,7 +2642,7 @@ func (m *Manager) startAndVerifyWithOptionsLocked(raw []byte, newHash string, cf
 		m.stateMu.Unlock()
 	}()
 	m.purgeStaleTunGatewayRoutesLocked()
-	CleanupStaleMyHomeIPWinTunAdapters()
+	CleanupStaleXyHomeIPWinTunAdapters()
 
 	logFile, err := os.OpenFile(m.logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
@@ -2770,7 +2770,7 @@ func (m *Manager) activateWindowsTUNLeakGuardLocked(tunName, desiredBin string, 
 	if desiredBin != "" {
 		allowedPaths = append(allowedPaths, desiredBin)
 		binDir := filepath.Dir(desiredBin)
-		for _, sib := range []string{"myhomeipd.exe", "traffic-box.exe", "sing-box.exe"} {
+		for _, sib := range []string{"xyhomeipd.exe", "traffic-box.exe", "sing-box.exe"} {
 			allowedPaths = append(allowedPaths, filepath.Join(binDir, sib))
 		}
 	}
@@ -2823,7 +2823,7 @@ func (m *Manager) Apply(cfg model.AppConfig, env netenv.EnvironmentSnapshot, sni
 	if len(cfg.Proxies) == 0 && len(cfg.Clash.Nodes) == 0 {
 		m.stopLocked()
 		m.purgeStaleTunGatewayRoutesLocked()
-		CleanupStaleMyHomeIPWinTunAdapters()
+		CleanupStaleXyHomeIPWinTunAdapters()
 		m.lastHash = ""
 		m.stateMu.Lock()
 		if desiredBin != "" {
@@ -2974,7 +2974,7 @@ func (m *Manager) Stop() {
 	defer m.mu.Unlock()
 	m.stopLocked()
 	m.purgeStaleTunGatewayRoutesLocked()
-	CleanupStaleMyHomeIPWinTunAdapters()
+	CleanupStaleXyHomeIPWinTunAdapters()
 	m.lastHash = ""
 	m.stateMu.Lock()
 	m.activeTUN = false
@@ -3430,7 +3430,7 @@ func AutoMatchTransit(ctx context.Context, binPath, physNIC string, proxy model.
 		},
 	}
 
-	tmpDir, err := os.MkdirTemp("", "myhomeip-autotest-*")
+	tmpDir, err := os.MkdirTemp("", "xyhomeip-autotest-*")
 	if err != nil {
 		return AutoMatchResult{}, err
 	}
@@ -3655,7 +3655,7 @@ func testClashNodeBatch(ctx context.Context, binPath, physNIC string, batch []mo
 		},
 	}
 
-	tmpDir, err := os.MkdirTemp("", "myhomeip-clashtest-*")
+	tmpDir, err := os.MkdirTemp("", "xyhomeip-clashtest-*")
 	if err != nil {
 		return outMap, err
 	}
@@ -4737,7 +4737,7 @@ func EvaluateOptimalClashTransit(ctx context.Context, binPath, physNIC string, p
 		},
 	}
 
-	tmpDir, err := os.MkdirTemp("", "myhomeip-opttransit-*")
+	tmpDir, err := os.MkdirTemp("", "xyhomeip-opttransit-*")
 	if err != nil {
 		return OptimalTransitDecision{}, err
 	}

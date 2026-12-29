@@ -1,4 +1,4 @@
-module my-home-ip
+module xy-home-ip
 
 go 1.26
 

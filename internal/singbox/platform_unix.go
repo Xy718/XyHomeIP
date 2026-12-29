@@ -13,7 +13,7 @@ func configureSingBoxCmdPlatform(_ *exec.Cmd) {}
 
 func bindProcessToDaemonJob(_ *os.Process) {}
 
-func CleanupStaleMyHomeIPWinTunAdapters() int {
+func CleanupStaleXyHomeIPWinTunAdapters() int {
 	return 0
 }
 

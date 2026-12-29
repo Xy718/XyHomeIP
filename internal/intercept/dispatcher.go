@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/procmap"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/procmap"
 )
 
 type RecentEvent struct {

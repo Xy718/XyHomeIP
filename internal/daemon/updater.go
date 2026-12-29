@@ -25,8 +25,8 @@ import (
 	"sync"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
 )
 
 var (
@@ -253,7 +253,7 @@ func (u *Updater) InvalidateGHCache() {
 
 func effectiveUpdateRepo(cfg model.AppConfig) string {
 	repo := strings.TrimSpace(cfg.Update.Repo)
-	if repo == "" || !strings.HasPrefix(strings.ToLower(repo), "nodeskai/") {
+	if repo == "" || !strings.EqualFold(repo, model.DefaultUpdateRepo) {
 		return model.DefaultUpdateRepo
 	}
 	return repo
@@ -347,8 +347,8 @@ func (u *Updater) fetchPublicReleasesViaAtomFeed(ctx context.Context, cfg model.
 		}
 		cleanVer := fmt.Sprintf("%d.%d.%d", ver[0], ver[1], ver[2])
 		dlBase := fmt.Sprintf("%s/%s/releases/download/%s", webBase, repo, url.PathEscape(tag))
-		macName := fmt.Sprintf("MyHomeIP-v%s-macos-arm64.zip", cleanVer)
-		winName := fmt.Sprintf("MyHomeIP-v%s-windows-amd64.zip", cleanVer)
+		macName := fmt.Sprintf("XyHomeIP-v%s-macos-arm64.zip", cleanVer)
+		winName := fmt.Sprintf("XyHomeIP-v%s-windows-amd64.zip", cleanVer)
 		htmlURL := href
 		if htmlURL == "" {
 			htmlURL = fmt.Sprintf("%s/%s/releases/tag/%s", webBase, repo, url.PathEscape(tag))
@@ -739,7 +739,7 @@ func (u *Updater) doGitHubRequest(ctx context.Context, cfg model.AppConfig, meth
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", "MyHomeIP-Updater/"+DaemonVersion)
+		req.Header.Set("User-Agent", "XyHomeIP-Updater/"+DaemonVersion)
 		if accept != "" {
 			req.Header.Set("Accept", accept)
 		}
@@ -1180,15 +1180,15 @@ func (u *Updater) resolveTargetAppBundlePath() string {
 		if resolved, rErr := filepath.EvalSymlinks(exe); rErr == nil {
 			exe = resolved
 		}
-		// Expected layout: /Applications/MyHomeIP.app/Contents/MacOS/myhomeipd
-		if strings.HasSuffix(exe, "/Contents/MacOS/myhomeipd") {
+		// Expected layout: /Applications/XyHomeIP.app/Contents/MacOS/xyhomeipd
+		if strings.HasSuffix(exe, "/Contents/MacOS/xyhomeipd") {
 			bundle := filepath.Dir(filepath.Dir(filepath.Dir(exe)))
 			if strings.HasSuffix(strings.ToLower(bundle), ".app") && !strings.Contains(bundle, "/dist/") {
 				return bundle
 			}
 		}
 	}
-	return "/Applications/MyHomeIP.app"
+	return "/Applications/XyHomeIP.app"
 }
 
 // StartApplyUpdate launches the asynchronous download -> SHA256 check -> atomic swap -> restart workflow for the latest version.
@@ -1344,7 +1344,7 @@ func (u *Updater) runApplyPipeline(zipAsset ghReleaseAsset, sumsAsset *ghRelease
 		return u.setPipelineError(errors.New("该 Release 缺少有效的 SHA256 校验摘要，出于安全考虑已中止自动更新"))
 	}
 
-	tmpDir, err := os.MkdirTemp("", "myhomeip-autoupdate-*")
+	tmpDir, err := os.MkdirTemp("", "xyhomeip-autoupdate-*")
 	if err != nil {
 		return u.setPipelineError(fmt.Errorf("创建临时更新目录失败: %w", err))
 	}

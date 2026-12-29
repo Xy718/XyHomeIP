@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"my-home-ip/internal/daemon"
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
+	"xy-home-ip/internal/daemon"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
 )
 
 func requestGracefulDaemonShutdown(listenAddr, token string) {
@@ -24,7 +24,7 @@ func requestGracefulDaemonShutdown(listenAddr, token string) {
 	if err != nil {
 		return
 	}
-	req.Header.Set("X-MyHomeIP-Token", token)
+	req.Header.Set("X-XyHomeIP-Token", token)
 	cl := &http.Client{
 		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		Timeout:   900 * time.Millisecond,
@@ -110,7 +110,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("myhomeipd listening on http://%s (privileged=%v)", cfg.ListenAddr, netenv.IsPrivileged())
+		log.Printf("xyhomeipd listening on http://%s (privileged=%v)", cfg.ListenAddr, netenv.IsPrivileged())
 		if err := httpSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			errCh <- err
 		}

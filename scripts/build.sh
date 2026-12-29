@@ -5,7 +5,7 @@ export MACOSX_DEPLOYMENT_TARGET="14.0"
 MIN_MACOS_FLAG="-mmacosx-version-min=14.0"
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DIST_APP="$ROOT_DIR/dist/MyHomeIP.app"
+DIST_APP="$ROOT_DIR/dist/XyHomeIP.app"
 MACOS_DIR="$DIST_APP/Contents/MacOS"
 RES_DIR="$DIST_APP/Contents/Resources"
 
@@ -23,12 +23,12 @@ mkdir -p "$MACOS_DIR" "$RES_DIR"
 cp "$ROOT_DIR/macos-ui/Info.plist" "$DIST_APP/Contents/Info.plist"
 cp "$ROOT_DIR/scripts/privilege-ctl.sh" "$RES_DIR/privilege-ctl.sh"
 chmod +x "$RES_DIR/privilege-ctl.sh"
-ICON_GEN_BIN="$(mktemp /tmp/myhomeip-genicon.XXXXXX)"
+ICON_GEN_BIN="$(mktemp /tmp/xyhomeip-genicon.XXXXXX)"
 clang -O2 -fobjc-arc -framework Cocoa "$ROOT_DIR/scripts/gen-icon.m" -o "$ICON_GEN_BIN"
 "$ICON_GEN_BIN" "$RES_DIR/AppIcon.icns"
 rm -f "$ICON_GEN_BIN"
 
-echo "[3/5] Compiling Go daemon (myhomeipd, darwin/arm64)..."
+echo "[3/5] Compiling Go daemon (xyhomeipd, darwin/arm64)..."
 cd "$ROOT_DIR"
 GOOS=darwin \
   GOARCH=arm64 \
@@ -36,20 +36,20 @@ GOOS=darwin \
   CC="clang -arch arm64" \
   CGO_CFLAGS="-arch arm64 $MIN_MACOS_FLAG" \
   CGO_LDFLAGS="-arch arm64 $MIN_MACOS_FLAG" \
-  go build -trimpath -o "$MACOS_DIR/myhomeipd" ./cmd/myhomeipd
+  go build -trimpath -o "$MACOS_DIR/xyhomeipd" ./cmd/xyhomeipd
 
-echo "[4/5] Compiling native macOS Menubar UI (MyHomeIP, darwin/arm64)..."
+echo "[4/5] Compiling native macOS Menubar UI (XyHomeIP, darwin/arm64)..."
 clang -arch arm64 -O2 -fobjc-arc "$MIN_MACOS_FLAG" -Werror=unguarded-availability-new \
   -framework Cocoa -framework WebKit \
-  "$ROOT_DIR/macos-ui/MyHomeIPApp.m" \
-  -o "$MACOS_DIR/MyHomeIP"
+  "$ROOT_DIR/macos-ui/XyHomeIPApp.m" \
+  -o "$MACOS_DIR/XyHomeIP"
 
 echo "[5/5] Bundling traffic-box & sing-box kernels + ad-hoc signing..."
 TRAFFICBOX_SRC="${TRAFFIC_BOX_BIN:-}"
 if [[ -z "$TRAFFICBOX_SRC" ]]; then
   for candidate in \
     "$ROOT_DIR/../traffic-box/target/release/traffic-box" \
-    "/Applications/MyHomeIP.app/Contents/MacOS/traffic-box" \
+    "/Applications/XyHomeIP.app/Contents/MacOS/traffic-box" \
     "/opt/homebrew/bin/traffic-box" \
     "/usr/local/bin/traffic-box"; do
     if [[ -x "$candidate" ]]; then
@@ -70,15 +70,33 @@ else
   exit 1
 fi
 
-SINGBOX_SRC=""
-for candidate in "/opt/homebrew/bin/sing-box" "/usr/local/bin/sing-box" "/Applications/MyHomeIP.app/Contents/MacOS/sing-box"; do
-  if [[ -x "$candidate" ]]; then
-    SINGBOX_SRC="$candidate"
-    break
-  fi
-done
+SINGBOX_VERSION="${SINGBOX_VERSION:-1.13.19}"
+SINGBOX_CACHE_DIR="$ROOT_DIR/.cache/sing-box-macos-$SINGBOX_VERSION"
+SINGBOX_SRC="${SINGBOX_BIN:-}"
+if [[ -z "$SINGBOX_SRC" ]]; then
+  for candidate in \
+    "$SINGBOX_CACHE_DIR/sing-box" \
+    "/opt/homebrew/bin/sing-box" \
+    "/usr/local/bin/sing-box" \
+    "/Applications/XyHomeIP.app/Contents/MacOS/sing-box"; do
+    if [[ -x "$candidate" ]]; then
+      SINGBOX_SRC="$candidate"
+      break
+    fi
+  done
+fi
 
-if [[ -n "$SINGBOX_SRC" ]]; then
+if [[ -z "$SINGBOX_SRC" ]]; then
+  mkdir -p "$SINGBOX_CACHE_DIR"
+  SB_TGZ="$SINGBOX_CACHE_DIR/sing-box-${SINGBOX_VERSION}-darwin-arm64.tar.gz"
+  curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-darwin-arm64.tar.gz" -o "$SB_TGZ"
+  tar -xzf "$SB_TGZ" -C "$SINGBOX_CACHE_DIR" --strip-components=1 "sing-box-${SINGBOX_VERSION}-darwin-arm64/sing-box"
+  rm -f "$SB_TGZ"
+  chmod +x "$SINGBOX_CACHE_DIR/sing-box"
+  SINGBOX_SRC="$SINGBOX_CACHE_DIR/sing-box"
+fi
+
+if [[ -n "$SINGBOX_SRC" && -x "$SINGBOX_SRC" ]]; then
   cp "$SINGBOX_SRC" "$MACOS_DIR/sing-box"
   chmod +x "$MACOS_DIR/sing-box"
   if command -v xcrun >/dev/null 2>&1; then
@@ -88,7 +106,7 @@ else
   echo "Warning: sing-box binary not found on build host; please place sing-box in $MACOS_DIR/sing-box" >&2
 fi
 
-codesign --force --sign - "$MACOS_DIR/myhomeipd"
+codesign --force --sign - "$MACOS_DIR/xyhomeipd"
 if [[ -f "$MACOS_DIR/traffic-box" ]]; then
   codesign --force --sign - "$MACOS_DIR/traffic-box"
 fi
@@ -97,7 +115,7 @@ if [[ -f "$MACOS_DIR/sing-box" ]]; then
 fi
 codesign --force --deep --sign - "$DIST_APP"
 
-for bin in "$MACOS_DIR/MyHomeIP" "$MACOS_DIR/myhomeipd"; do
+for bin in "$MACOS_DIR/XyHomeIP" "$MACOS_DIR/xyhomeipd"; do
   if ! otool -l "$bin" | grep -A 4 "LC_BUILD_VERSION" | grep -q "minos 14.0"; then
     echo "Error: $bin does not carry minos 14.0 deployment target" >&2
     exit 1

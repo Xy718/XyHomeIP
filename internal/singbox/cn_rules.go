@@ -5,7 +5,7 @@ import (
 	"net"
 	"sort"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
 // IsBuiltInCNIPv4 reports whether an IPv4 address falls inside the complete Mainland China

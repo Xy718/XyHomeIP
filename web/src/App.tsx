@@ -105,8 +105,8 @@ import type {
 
 declare global {
   interface Window {
-    __MYHOMEIP_TOKEN__?: string;
-    __MYHOMEIP_WIN_SHELL__?: boolean;
+    __XYHOMEIP_TOKEN__?: string;
+    __XYHOMEIP_WIN_SHELL__?: boolean;
     __onWinMaximized?: (maximized: boolean) => void;
     __onPickedApp?: (path: string, name: string) => void;
     __onPrivilegeResult?: (ok: boolean, msg: string, newToken?: string) => void;
@@ -264,18 +264,18 @@ function detectNodeRegionInfo(name: string): { key: string; label: string } {
 }
 
 function getToken(): string {
-  if (window.__MYHOMEIP_TOKEN__) return window.__MYHOMEIP_TOKEN__;
+  if (window.__XYHOMEIP_TOKEN__) return window.__XYHOMEIP_TOKEN__;
   const q = new URLSearchParams(window.location.search).get("token");
   if (q) {
-    sessionStorage.setItem("myhomeip_token", q);
+    sessionStorage.setItem("xyhomeip_token", q);
     return q;
   }
-  return sessionStorage.getItem("myhomeip_token") || "";
+  return sessionStorage.getItem("xyhomeip_token") || "";
 }
 
 async function api<T = unknown>(path: string, method = "GET", body?: unknown): Promise<T> {
   const headers: Record<string, string> = {
-    "X-MyHomeIP-Token": getToken(),
+    "X-XyHomeIP-Token": getToken(),
   };
   const opts: RequestInit = {
     method,
@@ -625,7 +625,7 @@ function cleanReleaseNotesForDialog(markdown: string): string {
 
   for (const raw of lines) {
     const trimmed = raw.trim();
-    if (!seenContent && /^#{1,3}\s*MyHomeIP\s+v?\d+\.\d+\.\d+.*$/i.test(trimmed)) {
+    if (!seenContent && /^#{1,3}\s*XyHomeIP\s+v?\d+\.\d+\.\d+.*$/i.test(trimmed)) {
       continue;
     }
     if (/^#{1,4}\s*安装包说明\s*$/.test(trimmed)) {
@@ -749,7 +749,7 @@ function ReleaseNotesView({ markdown }: { markdown: string }) {
 
 export default function App() {
   const [dark, setDark] = useState(() => {
-    const saved = localStorage.getItem("myhomeip_theme");
+    const saved = localStorage.getItem("xyhomeip_theme");
     if (saved === "dark") return true;
     if (saved === "light") return false;
     return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
@@ -759,7 +759,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
-    if (window.__MYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
+    if (window.__XYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
       window.chrome.webview.postMessage(JSON.stringify({ action: "setTheme", dark }));
     }
   }, [dark]);
@@ -776,7 +776,7 @@ export default function App() {
 
   const openExternalURL = useCallback((url: string) => {
     if (!url || !url.startsWith("https://")) return;
-    if (window.__MYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
+    if (window.__XYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
       window.chrome.webview.postMessage(JSON.stringify({ action: "openExternalURL", url }));
       return;
     }
@@ -790,7 +790,7 @@ export default function App() {
   const toggleTheme = () => {
     setDark((prev) => {
       const next = !prev;
-      localStorage.setItem("myhomeip_theme", next ? "dark" : "light");
+      localStorage.setItem("xyhomeip_theme", next ? "dark" : "light");
       return next;
     });
   };
@@ -936,7 +936,7 @@ export default function App() {
     setNotifies((prev) => [...prev.slice(-3), { id, text, variant }]);
   }, []);
 
-  const PENDING_TUN_AFTER_AUTH_KEY = "myhomeip_pending_tun_after_auth";
+  const PENDING_TUN_AFTER_AUTH_KEY = "xyhomeip_pending_tun_after_auth";
   const statusEpochRef = useRef(0);
   const statusPollRef = useRef(createPollCoordinator<StatusResponse>());
   const rulesPollRef = useRef(createPollCoordinator<ClashRulesResponse>());
@@ -1242,7 +1242,7 @@ export default function App() {
           // ignore sessionStorage errors
         }
       }
-      if (newToken) window.__MYHOMEIP_TOKEN__ = newToken;
+      if (newToken) window.__XYHOMEIP_TOKEN__ = newToken;
       await loadInit();
       if (msg) {
         showMsg(msg, ok ? "success" : "destructive");
@@ -1516,7 +1516,7 @@ export default function App() {
   }, [monitorData, selectedConnId]);
 
   const hasMacNativeShell = Boolean(window.webkit?.messageHandlers?.nativeBridge);
-  const hasWinNativeShell = Boolean(window.__MYHOMEIP_WIN_SHELL__ && window.chrome?.webview);
+  const hasWinNativeShell = Boolean(window.__XYHOMEIP_WIN_SHELL__ && window.chrome?.webview);
   const isWindows =
     hasWinNativeShell ||
     status?.platform === "windows" ||
@@ -1954,10 +1954,10 @@ export default function App() {
       return true;
     }
     if (!isWindows) {
-      showMsg("请在桌面端 MyHomeIP.app 中开启授权", "warning");
+      showMsg("请在桌面端 XyHomeIP.app 中开启授权", "warning");
       return false;
     }
-    showMsg("请在 MyHomeIP 桌面客户端窗口或系统托盘菜单中切换管理员模式", "warning");
+    showMsg("请在 XyHomeIP 桌面客户端窗口或系统托盘菜单中切换管理员模式", "warning");
     return false;
   };
 
@@ -2556,7 +2556,7 @@ export default function App() {
     }
   };
 
-  const currentUpdateVer = updateInfo?.current_version || status?.version || "3.0.10";
+  const currentUpdateVer = updateInfo?.current_version || status?.version || "1.0.0";
   const availableReleases = updateInfo?.releases || [];
   const hasCurrentInReleases = useMemo(
     () => availableReleases.some((r) => r.version === currentUpdateVer),
@@ -2643,7 +2643,7 @@ export default function App() {
   }, [availableReleases, currentUpdateVer, selectedTargetRelease, targetVersionCompare]);
 
   const handleOpenConfigDir = async () => {
-    if (window.__MYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
+    if (window.__XYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
       window.chrome.webview.postMessage(JSON.stringify({ action: "openConfigDir" }));
       return;
     }
@@ -3311,14 +3311,15 @@ export default function App() {
             hasMacNativeShell ? "pt-10 pb-4" : "h-12 mb-1.5"
           }`}
         >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-emerald-400 shadow-sm ring-1 ring-white/10 dark:bg-emerald-500/15">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-indigo-950 text-sky-400 shadow-sm ring-1 ring-sky-400/25 dark:bg-sky-500/15 dark:text-sky-300">
             <svg viewBox="0 0 24 24" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 2L4 5.5v6c0 5 3.4 9.3 8 10.5 4.6-1.2 8-5.5 8-10.5v-6L12 2z" />
-              <path d="M8.5 12.5L12 9.5l3.5 3" className="text-white dark:text-emerald-300" />
+              <polygon points="12 2.4 20.3 7.2 20.3 16.8 12 21.6 3.7 16.8 3.7 7.2" className="text-white/95 dark:text-sky-200" />
+              <path d="M8.5 8.5l7 7M15.5 8.5l-7 7" className="text-sky-400 dark:text-sky-300" />
+              <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" className="text-white" />
             </svg>
           </div>
           <div className="flex min-w-0 items-center gap-1.5">
-            <span className="text-sm font-semibold tracking-tight">MyHomeIP</span>
+            <span className="text-sm font-semibold tracking-tight">XyHomeIP</span>
             {updateInfo?.has_update && updateInfo.latest_version ? (
               <button
                 type="button"
@@ -3328,7 +3329,7 @@ export default function App() {
                 data-tip-desc="点击查看更新说明并一键完成升级"
                 className="inline-flex shrink-0 items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-500/30 hover:bg-emerald-500/25 dark:text-emerald-400 transition-colors cursor-pointer"
               >
-                <span>v{status?.version || "3.0.10"}</span>
+                <span>v{status?.version || "1.0.0"}</span>
                 <ArrowUp className="h-2.5 w-2.5 stroke-[2.5]" />
               </button>
             ) : (
@@ -3340,7 +3341,7 @@ export default function App() {
                 data-tip-desc="点击检查 GitHub Release 新版本"
                 className="inline-flex shrink-0 items-center rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:bg-muted/80 hover:text-foreground transition-colors cursor-pointer"
               >
-                v{status?.version || "3.0.10"}
+                v{status?.version || "1.0.0"}
               </button>
             )}
           </div>
@@ -6822,7 +6823,7 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
                         <div className="flex items-center gap-2">
                           <span className="text-muted-foreground">当前版本</span>
-                          <code className="font-mono font-semibold">v{status?.version || "3.0.10"}</code>
+                          <code className="font-mono font-semibold">v{status?.version || "1.0.0"}</code>
                           {updateInfo?.has_update && updateInfo.latest_version && (
                             <Badge variant="success" className="px-1.5 py-0 font-mono text-[10px]">
                               可升级 v{updateInfo.latest_version}
@@ -8052,12 +8053,12 @@ export default function App() {
                 type="button"
                 onClick={() =>
                   openExternalURL(
-                    `https://github.com/${updateInfo?.repo || "NoDeskAI/my-home-ip"}/releases`
+                    `https://github.com/${updateInfo?.repo || "Xy718/XyHomeIP"}/releases`
                   )
                 }
                 className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 font-mono text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
               >
-                <span>{updateInfo?.repo || "NoDeskAI/my-home-ip"}</span>
+                <span>{updateInfo?.repo || "Xy718/XyHomeIP"}</span>
                 <ExternalLink className="h-3 w-3" />
               </button>
             </div>
@@ -8126,7 +8127,7 @@ export default function App() {
                   ) : updateInfo?.last_checked_at && !updateInfo.error ? (
                     `当前已是最新正式版本（上次检查 ${updateInfo.last_checked_at}）`
                   ) : (
-                    `公开更新源 ${updateInfo?.repo || "NoDeskAI/my-home-ip"}`
+                    `公开更新源 ${updateInfo?.repo || "Xy718/XyHomeIP"}`
                   )}
                 </div>
               </div>

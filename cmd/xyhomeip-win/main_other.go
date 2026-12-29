@@ -5,5 +5,5 @@ package main
 import "fmt"
 
 func main() {
-	fmt.Println("myhomeip-win is only supported on Windows")
+	fmt.Println("xyhomeip-win is only supported on Windows")
 }

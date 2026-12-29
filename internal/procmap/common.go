@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
 type MatchResult struct {
@@ -44,13 +44,13 @@ func BaseName(p string) string {
 	return winOrUnixBase(trimmed)
 }
 
-// IsInternalEngineProcess reports whether a process name or executable path belongs to MyHomeIP's
-// own daemon or proxy kernel (myhomeipd, sing-box, traffic-box) across macOS and Windows.
+// IsInternalEngineProcess reports whether a process name or executable path belongs to XyHomeIP's
+// own daemon or proxy kernel (xyhomeipd, sing-box, traffic-box) across macOS and Windows.
 func IsInternalEngineProcess(nameOrPath string) bool {
 	base := strings.ToLower(strings.TrimSpace(BaseName(nameOrPath)))
 	base = strings.TrimSuffix(base, ".exe")
 	switch base {
-	case "myhomeipd", "sing-box", "traffic-box":
+	case "xyhomeipd", "sing-box", "traffic-box":
 		return true
 	default:
 		return false

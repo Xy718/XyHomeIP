@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
+	"xy-home-ip/internal/singbox"
 )
 
 // RouteSimulateResponse describes the exact end-to-end routing, DNS, transit, and exit decision for a test query.

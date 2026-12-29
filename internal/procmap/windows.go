@@ -9,7 +9,7 @@ import (
 	"time"
 	"unsafe"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
 const (

@@ -1,7 +1,7 @@
 {
-  "name": "myhomeip-ui",
+  "name": "xyhomeip-ui",
   "private": true,
-  "version": "3.0.10",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

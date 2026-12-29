@@ -155,7 +155,7 @@ type DomainRuleGroup struct {
 	Keyword       []string
 }
 
-const DefaultUpdateRepo = "NoDeskAI/my-home-ip"
+const DefaultUpdateRepo = "Xy718/XyHomeIP"
 
 // DefaultBypassEntries holds the built-in non-proxied / system-proxy-bypass entries
 // (loopback, LAN/CGNAT CIDRs, and mDNS).
@@ -459,14 +459,14 @@ func EffectiveAutoTransitIntervalMin(cfg AppConfig) int {
 	return v
 }
 
-// NormalizeUpdateConfig normalizes persisted update settings for the public NoDeskAI repository,
-// automatically clearing any non-NoDeskAI repository override or legacy token on startup.
+// NormalizeUpdateConfig normalizes persisted update settings for the public Xy718/XyHomeIP repository,
+// automatically clearing any non-XyHomeIP repository override or legacy token on startup.
 func NormalizeUpdateConfig(u *UpdateConfig) {
 	if u == nil {
 		return
 	}
 	repo := strings.TrimSpace(u.Repo)
-	if repo != "" && !strings.HasPrefix(strings.ToLower(repo), "nodeskai/") {
+	if repo != "" && !strings.EqualFold(repo, DefaultUpdateRepo) {
 		repo = ""
 	}
 	u.Repo = repo

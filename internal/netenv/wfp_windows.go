@@ -330,8 +330,8 @@ func addWFPFilter(engine uintptr, subLayerKey, layerKey winGUID, name string, we
 }
 
 // OpenTUNLeakGuard activates a dynamic Windows Filtering Platform (WFP) session that:
-//  1. Permits MyHomeIP's own daemon, proxy kernels (traffic-box / sing-box), and forced-direct BypassApps;
-//  2. Permits loopback traffic, the active MyHomeIP WinTun interface, and any Split-DNS corporate VPN servers;
+//  1. Permits XyHomeIP's own daemon, proxy kernels (traffic-box / sing-box), and forced-direct BypassApps;
+//  2. Permits loopback traffic, the active XyHomeIP WinTun interface, and any Split-DNS corporate VPN servers;
 //  3. Blocks non-TUN TCP/UDP port 53 & 853 (stopping Windows SMHNR / router 192.168.x.1 / IPv6 RA DNS leaks & GFW poisoning);
 //  4. Blocks non-TUN global/ULA/site-local IPv6 connections so IPv4-only TUN never leaks or blackholes over ISP IPv6.
 //
@@ -356,8 +356,8 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 		return nil, err
 	}
 
-	sessName, _ := syscall.UTF16PtrFromString("MyHomeIP Dynamic TUN Leak Guard")
-	sessDesc, _ := syscall.UTF16PtrFromString("Prevents non-TUN DNS and IPv6 leaks while MyHomeIP TUN is active")
+	sessName, _ := syscall.UTF16PtrFromString("XyHomeIP Dynamic TUN Leak Guard")
+	sessDesc, _ := syscall.UTF16PtrFromString("Prevents non-TUN DNS and IPv6 leaks while XyHomeIP TUN is active")
 	sess := fwpmSession0{
 		SessionKey: randomWinGUID(),
 		DisplayData: fwpmDisplayData0{
@@ -399,7 +399,7 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 	txStarted = true
 
 	subLayerKey := randomWinGUID()
-	slName, _ := syscall.UTF16PtrFromString("MyHomeIP TUN Leak Guard Sublayer")
+	slName, _ := syscall.UTF16PtrFromString("XyHomeIP TUN Leak Guard Sublayer")
 	subLayer := fwpmSubLayer0{
 		SubLayerKey: subLayerKey,
 		DisplayData: fwpmDisplayData0{Name: slName},
@@ -411,7 +411,7 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 		return nil, fmt.Errorf("FwpmSubLayerAdd0 failed: 0x%x", rc)
 	}
 
-	// 1. Permit MyHomeIP daemon, proxy kernels (traffic-box / sing-box), and BypassApps (weight 15).
+	// 1. Permit XyHomeIP daemon, proxy kernels (traffic-box / sing-box), and BypassApps (weight 15).
 	for _, exePath := range expandAllowedExecutables(opts.AllowedAppPaths) {
 		pathUTF16, uErr := syscall.UTF16PtrFromString(exePath)
 		if uErr != nil {
@@ -436,8 +436,8 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 				},
 			},
 		}
-		errV4 := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "MyHomeIP Permit App V4", 15, fwpActionPermit, conds)
-		errV6 := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "MyHomeIP Permit App V6", 15, fwpActionPermit, conds)
+		errV4 := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "XyHomeIP Permit App V4", 15, fwpActionPermit, conds)
+		errV6 := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "XyHomeIP Permit App V6", 15, fwpActionPermit, conds)
 		_, _, _ = procFwpmFreeMemory0.Call(uintptr(unsafe.Pointer(&appBlob)))
 		if errV4 != nil {
 			return nil, errV4
@@ -458,14 +458,14 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 			},
 		},
 	}
-	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "MyHomeIP Permit Loopback V4", 14, fwpActionPermit, loopCond); err != nil {
+	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "XyHomeIP Permit Loopback V4", 14, fwpActionPermit, loopCond); err != nil {
 		return nil, err
 	}
-	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "MyHomeIP Permit Loopback V6", 14, fwpActionPermit, loopCond); err != nil {
+	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "XyHomeIP Permit Loopback V6", 14, fwpActionPermit, loopCond); err != nil {
 		return nil, err
 	}
 
-	// 3. Permit all connections traversing the MyHomeIP WinTun interface (weight 14).
+	// 3. Permit all connections traversing the XyHomeIP WinTun interface (weight 14).
 	tunCond := []fwpmFilterCondition0{
 		{
 			FieldKey:  guidCondIPLocalInterface,
@@ -476,10 +476,10 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 			},
 		},
 	}
-	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "MyHomeIP Permit TUN V4", 14, fwpActionPermit, tunCond); err != nil {
+	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "XyHomeIP Permit TUN V4", 14, fwpActionPermit, tunCond); err != nil {
 		return nil, err
 	}
-	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "MyHomeIP Permit TUN V6", 14, fwpActionPermit, tunCond); err != nil {
+	if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "XyHomeIP Permit TUN V6", 14, fwpActionPermit, tunCond); err != nil {
 		return nil, err
 	}
 	runtime.KeepAlive(&tunLUID)
@@ -504,7 +504,7 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 				},
 			},
 		}
-		if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "MyHomeIP Permit SplitVPN V4", 13, fwpActionPermit, vCond); err != nil {
+		if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "XyHomeIP Permit SplitVPN V4", 13, fwpActionPermit, vCond); err != nil {
 			return nil, err
 		}
 		runtime.KeepAlive(&vLUID)
@@ -526,7 +526,7 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 					},
 				},
 			}
-			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "MyHomeIP Permit SplitDNS IP V4", 13, fwpActionPermit, c); err != nil {
+			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "XyHomeIP Permit SplitDNS IP V4", 13, fwpActionPermit, c); err != nil {
 				return nil, err
 			}
 		} else if ip16 := ip.To16(); ip16 != nil {
@@ -543,7 +543,7 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 					},
 				},
 			}
-			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "MyHomeIP Permit SplitDNS IP V6", 13, fwpActionPermit, c); err != nil {
+			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "XyHomeIP Permit SplitDNS IP V6", 13, fwpActionPermit, c); err != nil {
 				return nil, err
 			}
 			runtime.KeepAlive(&v6m)
@@ -571,10 +571,10 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 					},
 				},
 			}
-			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "MyHomeIP Block NonTUN DNS V4", 10, fwpActionBlock, dnsCond); err != nil {
+			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV4, "XyHomeIP Block NonTUN DNS V4", 10, fwpActionBlock, dnsCond); err != nil {
 				return nil, err
 			}
-			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "MyHomeIP Block NonTUN DNS V6", 10, fwpActionBlock, dnsCond); err != nil {
+			if err := addWFPFilter(engine, subLayerKey, guidLayerALEAuthConnectV6, "XyHomeIP Block NonTUN DNS V6", 10, fwpActionBlock, dnsCond); err != nil {
 				return nil, err
 			}
 		}
@@ -588,9 +588,9 @@ func OpenTUNLeakGuard(opts TUNLeakGuardOptions) (TUNLeakGuard, error) {
 		first1 byte
 		prefix uint8
 	}{
-		{name: "MyHomeIP Block Global IPv6", first0: 0x20, first1: 0x00, prefix: 3},
-		{name: "MyHomeIP Block ULA IPv6", first0: 0xfc, first1: 0x00, prefix: 7},
-		{name: "MyHomeIP Block SiteLocal IPv6", first0: 0xfe, first1: 0xc0, prefix: 10},
+		{name: "XyHomeIP Block Global IPv6", first0: 0x20, first1: 0x00, prefix: 3},
+		{name: "XyHomeIP Block ULA IPv6", first0: 0xfc, first1: 0x00, prefix: 7},
+		{name: "XyHomeIP Block SiteLocal IPv6", first0: 0xfe, first1: 0xc0, prefix: 10},
 	}
 	for _, pfx := range v6Prefixes {
 		var mask fwpV6AddrAndMask

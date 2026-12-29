@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
 func TestHandleSeriesRejectsDuplicateTemplateAndApp(t *testing.T) {

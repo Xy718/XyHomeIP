@@ -13,8 +13,8 @@ import struct
 def build_manifest_xml(version_4: str) -> bytes:
     xml = f"""<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity version="{version_4}" processorArchitecture="amd64" name="MyHomeIP.Desktop" type="win32"/>
-  <description>MyHomeIP Residential Proxy &amp; Split-Tunnel Router</description>
+  <assemblyIdentity version="{version_4}" processorArchitecture="amd64" name="XyHomeIP.Desktop" type="win32"/>
+  <description>XyHomeIP Residential Proxy &amp; Split-Tunnel Router</description>
   <dependency>
     <dependentAssembly>
       <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
@@ -100,13 +100,13 @@ def build_version_info(
     )
 
     kv_pairs = [
-        ("CompanyName", "MyHomeIP Project"),
+        ("CompanyName", "XyHomeIP Project"),
         ("FileDescription", file_desc),
         ("FileVersion", ver4),
         ("InternalName", internal_name),
-        ("LegalCopyright", "Copyright (c) 2026 MyHomeIP Project"),
+        ("LegalCopyright", "Copyright (c) 2026 XyHomeIP Project"),
         ("OriginalFilename", original_filename),
-        ("ProductName", "MyHomeIP Desktop"),
+        ("ProductName", "XyHomeIP Desktop"),
         ("ProductVersion", ver4),
     ]
     str_nodes: list[bytes] = []
@@ -286,7 +286,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--png-dir", required=True)
     parser.add_argument("--ico", required=True)
-    parser.add_argument("--version", default="3.0.10")
+    parser.add_argument("--version", default="1.0.0")
     parser.add_argument("--tray-syso", default="")
     parser.add_argument("--daemon-syso", default="")
     parser.add_argument("--setup-syso", default="")
@@ -326,36 +326,36 @@ def main() -> None:
             args.tray_syso,
             base_items,
             args.version,
-            "MyHomeIP Desktop UI & System Tray",
-            "MyHomeIP",
-            "MyHomeIP.exe",
+            "XyHomeIP Desktop UI & System Tray",
+            "XyHomeIP",
+            "XyHomeIP.exe",
         )
     if args.daemon_syso:
         write_target_syso(
             args.daemon_syso,
             base_items,
             args.version,
-            "MyHomeIP Local Routing Service",
-            "myhomeipd",
-            "myhomeipd.exe",
+            "XyHomeIP Local Routing Service",
+            "xyhomeipd",
+            "xyhomeipd.exe",
         )
     if args.setup_syso:
         write_target_syso(
             args.setup_syso,
             base_items,
             args.version,
-            "MyHomeIP Desktop Installer",
-            "MyHomeIP-Setup",
-            "MyHomeIP-Setup.exe",
+            "XyHomeIP Desktop Installer",
+            "XyHomeIP-Setup",
+            "XyHomeIP-Setup.exe",
         )
     for extra_path in args.syso:
         write_target_syso(
             extra_path,
             base_items,
             args.version,
-            "MyHomeIP Desktop Application",
-            "MyHomeIP",
-            "MyHomeIP.exe",
+            "XyHomeIP Desktop Application",
+            "XyHomeIP",
+            "XyHomeIP.exe",
         )
 
 

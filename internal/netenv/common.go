@@ -804,8 +804,8 @@ func detectClashMixedPortFromPaths(candidates []string, ownPortMin, ownPortMax i
 }
 
 // WindowsElevatedDaemonTaskName is the Windows Task Scheduler task name used to persist
-// one-time UAC Administrator authorization across future MyHomeIP launches without UAC prompts.
-const WindowsElevatedDaemonTaskName = "MyHomeIP_ElevatedDaemon"
+// one-time UAC Administrator authorization across future XyHomeIP launches without UAC prompts.
+const WindowsElevatedDaemonTaskName = "XyHomeIP_ElevatedDaemon"
 
 var winTaskXMLEscaper = strings.NewReplacer(
 	"&", "&amp;",
@@ -866,7 +866,7 @@ func EscapeWindowsCmdArg(s string) string {
 }
 
 // BuildWindowsElevatedTaskXML constructs a Windows Task Scheduler 1.2 XML definition that runs
-// myhomeipd.exe in the interactive user's session with HighestAvailable privileges on demand.
+// xyhomeipd.exe in the interactive user's session with HighestAvailable privileges on demand.
 func BuildWindowsElevatedTaskXML(userID, daemonExe, configDir, userHome, singboxBin string) string {
 	var argParts []string
 	argParts = append(argParts, "--wait-port-handoff")
@@ -898,7 +898,7 @@ func BuildWindowsElevatedTaskXML(userID, daemonExe, configDir, userHome, singbox
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>MyHomeIP Elevated Daemon</Description>
+    <Description>XyHomeIP Elevated Daemon</Description>
     <URI>\%s</URI>
   </RegistrationInfo>
   <Principals>

@@ -14,7 +14,7 @@ import (
 	"time"
 	"unsafe"
 
-	"my-home-ip/internal/netenv"
+	"xy-home-ip/internal/netenv"
 )
 
 const (
@@ -129,7 +129,7 @@ func ensureDaemonJobObject() syscall.Handle {
 		if h == 0 {
 			return
 		}
-		// Ensure handle is strictly non-inheritable so self-reloaded myhomeipd.exe children
+		// Ensure handle is strictly non-inheritable so self-reloaded xyhomeipd.exe children
 		// never keep this job handle alive or inherit membership.
 		_, _, _ = procSetHandleInformation.Call(h, handleFlagInherit, 0)
 
@@ -151,8 +151,8 @@ func ensureDaemonJobObject() syscall.Handle {
 }
 
 // bindProcessToDaemonJob assigns the newly spawned sing-box.exe child process to a non-inheritable
-// KILL_ON_JOB_CLOSE Job Object owned by myhomeipd.exe so Windows automatically destroys sing-box.exe
-// whenever myhomeipd.exe exits, crashes, or is terminated.
+// KILL_ON_JOB_CLOSE Job Object owned by xyhomeipd.exe so Windows automatically destroys sing-box.exe
+// whenever xyhomeipd.exe exits, crashes, or is terminated.
 func bindProcessToDaemonJob(p *os.Process) {
 	if p == nil || p.Pid <= 0 {
 		return
@@ -229,10 +229,10 @@ func readSetupDiInstanceID(hDevInfo uintptr, devData *spDevInfoData) string {
 	return strings.TrimSpace(syscall.UTF16ToString(buf))
 }
 
-// CleanupStaleMyHomeIPWinTunAdapters enumerates all present and non-present (hidden/ghost) Windows
-// Network class device nodes via SetupAPI and removes any leftover MyHomeIP* SWD\WINTUN adapters
+// CleanupStaleXyHomeIPWinTunAdapters enumerates all present and non-present (hidden/ghost) Windows
+// Network class device nodes via SetupAPI and removes any leftover XyHomeIP* SWD\WINTUN adapters
 // left behind by previously crashed or force-killed sing-box processes. Never touches other adapters.
-func CleanupStaleMyHomeIPWinTunAdapters() int {
+func CleanupStaleXyHomeIPWinTunAdapters() int {
 	if !netenv.IsPrivileged() {
 		return 0
 	}
@@ -268,7 +268,7 @@ func CleanupStaleMyHomeIPWinTunAdapters() int {
 		hwID := readSetupDiStringProp(hDevInfo, &devData, spdrpHardwareID)
 		friendly := readSetupDiStringProp(hDevInfo, &devData, spdrpFriendlyName)
 		desc := readSetupDiStringProp(hDevInfo, &devData, spdrpDeviceDesc)
-		if !IsMyHomeIPWinTunDevice(instID, hwID, friendly, desc) {
+		if !IsXyHomeIPWinTunDevice(instID, hwID, friendly, desc) {
 			continue
 		}
 		rmRet, _, _ := procSetupDiCallClassInstaller.Call(
@@ -427,7 +427,7 @@ func ReapOrphanedSingBox(binPath string, keepPID int) int {
 	return killed
 }
 
-// ReapOtherSameDirDaemons terminates any lingering older myhomeipd.exe (including renamed .old* instances)
+// ReapOtherSameDirDaemons terminates any lingering older xyhomeipd.exe (including renamed .old* instances)
 // running out of the same installation directory (excluding the current process) when graceful port handoff stalls.
 func ReapOtherSameDirDaemons(hintPath string) int {
 	var targetDirs []string
@@ -476,7 +476,7 @@ func ReapOtherSameDirDaemons(hintPath string) int {
 		pid := int(pe.ProcessID)
 		if pid > 4 && pid != selfPID {
 			exeShort := strings.ToLower(syscall.UTF16ToString(pe.ExeFile[:]))
-			if strings.Contains(exeShort, "myhomeipd") {
+			if strings.Contains(exeShort, "xyhomeipd") {
 				hProc, oErr := syscall.OpenProcess(
 					processQueryLimitedInformation|processTerminate|processSynchronize,
 					false,
@@ -535,13 +535,13 @@ func sendCtrlBreakToSingBox(pid int) bool {
 }
 
 // waitWindowsTUNTearDown waits briefly for Windows NDIS / IP Helper stack to finish tearing down
-// a just-terminated sing-box WinTun MyHomeIP* adapter and releasing its 198.51.100.x /30 address.
-// Returns immediately (<1ms) if no MyHomeIP* adapter or TUN IPv4 address is currently present.
+// a just-terminated sing-box WinTun XyHomeIP* adapter and releasing its 198.51.100.x /30 address.
+// Returns immediately (<1ms) if no XyHomeIP* adapter or TUN IPv4 address is currently present.
 func waitWindowsTUNTearDown(maxWait time.Duration) {
 	deadline := time.Now().Add(maxWait)
 	for time.Now().Before(deadline) {
 		anyIfUp := false
-		for _, cand := range knownMyHomeIPTUNNames {
+		for _, cand := range knownXyHomeIPTUNNames {
 			if ifi, iErr := net.InterfaceByName(cand); iErr == nil && ifi != nil && (ifi.Flags&net.FlagUp) != 0 {
 				anyIfUp = true
 				break

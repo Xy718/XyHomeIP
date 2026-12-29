@@ -22,11 +22,11 @@ import (
 	"time"
 	"unsafe"
 
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/singbox"
 )
 
-var setupVersion = "3.0.10"
+var setupVersion = "1.0.0"
 
 //go:embed payload/*
 var embeddedPayloadFS embed.FS
@@ -74,8 +74,8 @@ func isTCPAddrListening(addr string) bool {
 }
 
 func stopRunningProcesses(installDir string) {
-	// Stop tray shell first so its supervisor does not respawn myhomeipd.exe during upgrade extraction
-	killTray := exec.Command("taskkill.exe", "/IM", "MyHomeIP.exe", "/F")
+	// Stop tray shell first so its supervisor does not respawn xyhomeipd.exe during upgrade extraction
+	killTray := exec.Command("taskkill.exe", "/IM", "XyHomeIP.exe", "/F")
 	netenv.HideSubprocessWindow(killTray)
 	_ = killTray.Run()
 
@@ -96,7 +96,7 @@ func stopRunningProcesses(installDir string) {
 		if tok != "" {
 			req, rErr := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/api/daemon/shutdown", nil)
 			if rErr == nil {
-				req.Header.Set("X-MyHomeIP-Token", tok)
+				req.Header.Set("X-XyHomeIP-Token", tok)
 				cl := &http.Client{Timeout: 1200 * time.Millisecond}
 				if resp, dErr := cl.Do(req); dErr == nil {
 					_ = resp.Body.Close()
@@ -106,7 +106,7 @@ func stopRunningProcesses(installDir string) {
 		}
 	}
 	if sentShutdown || isTCPAddrListening(listenAddr) {
-		// Wait for elevated myhomeipd.exe to cleanly terminate its elevated sing-box.exe child
+		// Wait for elevated xyhomeipd.exe to cleanly terminate its elevated sing-box.exe child
 		// and restore Windows system proxy before unprivileged taskkill or file extraction runs.
 		deadline := time.Now().Add(3500 * time.Millisecond)
 		for time.Now().Before(deadline) {
@@ -117,7 +117,7 @@ func stopRunningProcesses(installDir string) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	for _, img := range []string{"MyHomeIP.exe", "myhomeipd.exe", "sing-box.exe", "traffic-box.exe"} {
+	for _, img := range []string{"XyHomeIP.exe", "xyhomeipd.exe", "sing-box.exe", "traffic-box.exe"} {
 		cmd := exec.Command("taskkill.exe", "/IM", img, "/F")
 		netenv.HideSubprocessWindow(cmd)
 		_ = cmd.Run()
@@ -159,7 +159,7 @@ func extractPayloadToDir(zipBytes []byte, destDir string) error {
 			continue
 		}
 		parts := strings.Split(rel, string(filepath.Separator))
-		if len(parts) > 1 && strings.EqualFold(parts[0], "MyHomeIP") {
+		if len(parts) > 1 && strings.EqualFold(parts[0], "XyHomeIP") {
 			rel = filepath.Join(parts[1:]...)
 		}
 		if rel == "." || rel == "" {
@@ -209,7 +209,7 @@ func extractPayloadToDir(zipBytes []byte, destDir string) error {
 }
 
 func createShortcutsAndUninstallEntry(installDir string) {
-	targetExe := filepath.Join(installDir, "MyHomeIP.exe")
+	targetExe := filepath.Join(installDir, "XyHomeIP.exe")
 	icoPath := filepath.Join(installDir, "AppIcon.ico")
 
 	// 1. Create Desktop and Start Menu .lnk shortcuts via WScript.Shell COM
@@ -219,11 +219,11 @@ $desktop = [Environment]::GetFolderPath('Desktop')
 $programs = [Environment]::GetFolderPath('Programs')
 foreach ($dir in @($desktop, $programs)) {
   if ($dir -and (Test-Path $dir)) {
-    $lnk = $ws.CreateShortcut((Join-Path $dir 'MyHomeIP.lnk'))
+    $lnk = $ws.CreateShortcut((Join-Path $dir 'XyHomeIP.lnk'))
     $lnk.TargetPath = %q
     $lnk.WorkingDirectory = %q
     $lnk.IconLocation = %q
-    $lnk.Description = 'MyHomeIP 住宅 IP 与智能分流客户端'
+    $lnk.Description = 'XyHomeIP 住宅 IP 与智能分流客户端'
     $lnk.Save()
   }
 }
@@ -234,11 +234,11 @@ foreach ($dir in @($desktop, $programs)) {
 	_ = psCmd.Run()
 
 	// 2. Register HKCU Uninstall entry for Windows Installed Apps
-	uninstKey := `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\MyHomeIP`
+	uninstKey := `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\XyHomeIP`
 	regEntries := [][3]string{
-		{"DisplayName", "REG_SZ", "MyHomeIP"},
+		{"DisplayName", "REG_SZ", "XyHomeIP"},
 		{"DisplayVersion", "REG_SZ", setupVersion},
-		{"Publisher", "REG_SZ", "MyHomeIP"},
+		{"Publisher", "REG_SZ", "XyHomeIP"},
 		{"DisplayIcon", "REG_SZ", targetExe},
 		{"InstallLocation", "REG_SZ", installDir},
 		{"UninstallString", "REG_SZ", fmt.Sprintf(`"%s" --uninstall`, targetExe)},
@@ -265,16 +265,16 @@ func main() {
 				localAppData = filepath.Join(h, "AppData", "Local")
 			}
 		}
-		installDir = filepath.Join(localAppData, "Programs", "MyHomeIP")
+		installDir = filepath.Join(localAppData, "Programs", "XyHomeIP")
 	}
 
 	if !*silent {
 		prompt := fmt.Sprintf(
-			"即将安装或升级 MyHomeIP v%s 至：\n%s\n\n将自动创建桌面与开始菜单快捷方式，并在安装完成后启动 MyHomeIP。",
+			"即将安装或升级 XyHomeIP v%s 至：\n%s\n\n将自动创建桌面与开始菜单快捷方式，并在安装完成后启动 XyHomeIP。",
 			setupVersion,
 			installDir,
 		)
-		if showMsgBox("安装 MyHomeIP", prompt, mbOKCancel|mbIconInfo) != idOK {
+		if showMsgBox("安装 XyHomeIP", prompt, mbOKCancel|mbIconInfo) != idOK {
 			return
 		}
 	}
@@ -297,11 +297,11 @@ func main() {
 	}
 
 	time.Sleep(180 * time.Millisecond)
-	if _, sErr := os.Stat(filepath.Join(installDir, "myhomeipd.exe")); sErr != nil {
+	if _, sErr := os.Stat(filepath.Join(installDir, "xyhomeipd.exe")); sErr != nil {
 		if !*silent {
 			showMsgBox(
 				"安全软件拦截提示",
-				fmt.Sprintf("安装目录中的后台服务文件 myhomeipd.exe 被本机安全软件拦截隔离：\n%s\n\n请先将该目录加入安全软件「信任区」并从隔离区恢复，或加入信任区后重新运行本安装包。", installDir),
+				fmt.Sprintf("安装目录中的后台服务文件 xyhomeipd.exe 被本机安全软件拦截隔离：\n%s\n\n请先将该目录加入安全软件「信任区」并从隔离区恢复，或加入信任区后重新运行本安装包。", installDir),
 				mbOK|mbIconError,
 			)
 		}
@@ -310,7 +310,7 @@ func main() {
 
 	createShortcutsAndUninstallEntry(installDir)
 
-	launchExe := filepath.Join(installDir, "MyHomeIP.exe")
+	launchExe := filepath.Join(installDir, "XyHomeIP.exe")
 	cmd := exec.Command(launchExe)
 	_ = cmd.Start()
 }

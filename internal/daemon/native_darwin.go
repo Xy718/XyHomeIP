@@ -14,10 +14,10 @@ import (
 	"strconv"
 	"strings"
 
-	"my-home-ip/internal/model"
+	"xy-home-ip/internal/model"
 )
 
-const macLaunchAgentLabel = "local.myhomeip.app"
+const macLaunchAgentLabel = "local.xyhomeip.app"
 
 var xmlEscaper = strings.NewReplacer(
 	"&", "&amp;",
@@ -68,7 +68,7 @@ func (s *Server) setAutoStartEnabled(enable bool) error {
 		_ = os.Chown(agentsDir, uid, gid)
 	}
 
-	targetApp := "/Applications/MyHomeIP.app"
+	targetApp := "/Applications/XyHomeIP.app"
 	if s.updater != nil {
 		if resolved := strings.TrimSpace(s.updater.resolveTargetAppBundlePath()); resolved != "" {
 			targetApp = resolved
@@ -204,7 +204,7 @@ func (s *Server) platformCacheDirs() ([]string, []string) {
 	if home != "" {
 		dirs = append(dirs, filepath.Join(home, "Library", "Caches", macLaunchAgentLabel))
 	}
-	return dirs, []string{"/var/log/myhomeip-daemon.log"}
+	return dirs, []string{"/var/log/xyhomeip-daemon.log"}
 }
 
 func (s *Server) clearPlatformCaches() int64 {

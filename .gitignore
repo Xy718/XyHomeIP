@@ -1,8 +1,8 @@
 dist/
 .cache/
 *.syso
-cmd/myhomeip-setup/payload/*
-!cmd/myhomeip-setup/payload/.gitkeep
+cmd/xyhomeip-setup/payload/*
+!cmd/xyhomeip-setup/payload/.gitkeep
 web/node_modules/
 web/*.tsbuildinfo
 internal/daemon/ui_dist/*

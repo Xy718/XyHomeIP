@@ -59,14 +59,14 @@ func (u *Updater) installVerifiedZip(ctx context.Context, tmpDir, zipPath string
 		return u.setPipelineError(fmt.Errorf("解压安装包失败: %s (%v)", strings.TrimSpace(string(out)), err))
 	}
 
-	newAppSrc := filepath.Join(extractDir, "MyHomeIP.app")
-	newDaemonBin := filepath.Join(newAppSrc, "Contents/MacOS/myhomeipd")
-	newUIBin := filepath.Join(newAppSrc, "Contents/MacOS/MyHomeIP")
+	newAppSrc := filepath.Join(extractDir, "XyHomeIP.app")
+	newDaemonBin := filepath.Join(newAppSrc, "Contents/MacOS/xyhomeipd")
+	newUIBin := filepath.Join(newAppSrc, "Contents/MacOS/XyHomeIP")
 	if st, err := os.Stat(newDaemonBin); err != nil || st.IsDir() {
-		return u.setPipelineError(errors.New("更新包结构无效：缺少 Contents/MacOS/myhomeipd"))
+		return u.setPipelineError(errors.New("更新包结构无效：缺少 Contents/MacOS/xyhomeipd"))
 	}
 	if st, err := os.Stat(newUIBin); err != nil || st.IsDir() {
-		return u.setPipelineError(errors.New("更新包结构无效：缺少 Contents/MacOS/MyHomeIP"))
+		return u.setPipelineError(errors.New("更新包结构无效：缺少 Contents/MacOS/XyHomeIP"))
 	}
 
 	// Strip quarantine xattrs so Gatekeeper never blocks relaunch
@@ -77,7 +77,7 @@ func (u *Updater) installVerifiedZip(ctx context.Context, tmpDir, zipPath string
 	if u.status.ProgressPct < 94 {
 		u.status.ProgressPct = 94
 	}
-	u.status.Message = "正在原子替换 /Applications/MyHomeIP.app..."
+	u.status.Message = "正在原子替换 /Applications/XyHomeIP.app..."
 	u.bumpStateSeqLocked()
 	u.mu.Unlock()
 
@@ -87,8 +87,8 @@ func (u *Updater) installVerifiedZip(ctx context.Context, tmpDir, zipPath string
 		return u.setPipelineError(fmt.Errorf("目标应用目录不可写: %w", err))
 	}
 
-	stageApp := filepath.Join(parentDir, ".MyHomeIP.app.update-staging")
-	backupApp := filepath.Join(parentDir, ".MyHomeIP.app.update-backup")
+	stageApp := filepath.Join(parentDir, ".XyHomeIP.app.update-staging")
+	backupApp := filepath.Join(parentDir, ".XyHomeIP.app.update-backup")
 	_ = os.RemoveAll(stageApp)
 	_ = os.RemoveAll(backupApp)
 
@@ -143,7 +143,7 @@ func (u *Updater) installVerifiedZip(ctx context.Context, tmpDir, zipPath string
 	go func() {
 		time.Sleep(450 * time.Millisecond)
 		if os.Geteuid() == 0 {
-			_ = exec.Command("/usr/bin/killall", "MyHomeIP").Run()
+			_ = exec.Command("/usr/bin/killall", "XyHomeIP").Run()
 			time.Sleep(250 * time.Millisecond)
 			u.srv.Shutdown()
 			if uid > 0 {
@@ -155,7 +155,7 @@ func (u *Updater) installVerifiedZip(ctx context.Context, tmpDir, zipPath string
 		}
 
 		reopenScript := fmt.Sprintf(
-			"sleep 0.5; /usr/bin/killall MyHomeIP >/dev/null 2>&1 || true; sleep 0.4; /usr/bin/open -a %q >/dev/null 2>&1 || true",
+			"sleep 0.5; /usr/bin/killall XyHomeIP >/dev/null 2>&1 || true; sleep 0.4; /usr/bin/open -a %q >/dev/null 2>&1 || true",
 			targetApp,
 		)
 		reopenCmd := exec.Command("/bin/sh", "-c", reopenScript)

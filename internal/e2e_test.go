@@ -29,12 +29,12 @@ import (
 	"testing"
 	"time"
 
-	"my-home-ip/internal/daemon"
-	"my-home-ip/internal/intercept"
-	"my-home-ip/internal/model"
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/daemon"
+	"xy-home-ip/internal/intercept"
+	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
+	"xy-home-ip/internal/singbox"
 )
 
 func TestExtractCarriersAndSingBoxCheck(t *testing.T) {
@@ -973,7 +973,7 @@ func TestDaemonClashAPIAndDualDispatcherE2E(t *testing.T) {
 			rBody = bytes.NewReader(b)
 		}
 		req := httptest.NewRequest(method, path, rBody)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		return rec
@@ -1389,7 +1389,7 @@ append-rules:
 		if err != nil {
 			t.Fatal(err)
 		}
-		req.Header.Set("X-MyHomeIP-Token", tok)
+		req.Header.Set("X-XyHomeIP-Token", tok)
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -1601,7 +1601,7 @@ func TestResidentialDynamicClashTransitModes(t *testing.T) {
 	postProxy := func(payload map[string]any) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(payload)
 		req := httptest.NewRequest(http.MethodPost, "/api/proxies", bytes.NewReader(b))
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -1647,7 +1647,7 @@ func TestResidentialDynamicClashTransitModes(t *testing.T) {
 	postGlobalTransit := func(payload map[string]any) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(payload)
 		req := httptest.NewRequest(http.MethodPost, "/api/proxies/transit", bytes.NewReader(b))
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -2034,7 +2034,7 @@ proxies:
 	doPost := func(path string, body string) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, strings.NewReader(body))
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -2135,7 +2135,7 @@ func TestCNDomainsBottomFallbackAndEditableAPI(t *testing.T) {
 	doReq := func(method, body string) map[string]any {
 		t.Helper()
 		req, _ := http.NewRequest(method, ts.URL+"/api/clash/rules", strings.NewReader(body))
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -2274,7 +2274,7 @@ func TestMonitorEndpointAndResidentialPortMetadata(t *testing.T) {
 	defer ts.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/monitor", nil)
-	req.Header.Set("X-MyHomeIP-Token", store.Token())
+	req.Header.Set("X-XyHomeIP-Token", store.Token())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -2292,7 +2292,7 @@ func TestMonitorEndpointAndResidentialPortMetadata(t *testing.T) {
 	}
 
 	clearReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/stats/clear", strings.NewReader("{}"))
-	clearReq.Header.Set("X-MyHomeIP-Token", store.Token())
+	clearReq.Header.Set("X-XyHomeIP-Token", store.Token())
 	clearResp, err := http.DefaultClient.Do(clearReq)
 	if err != nil || clearResp.StatusCode != 200 {
 		t.Fatalf("POST /api/stats/clear failed: status=%v err=%v", clearResp, err)
@@ -2303,17 +2303,17 @@ func TestMonitorEndpointAndResidentialPortMetadata(t *testing.T) {
 func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 	workDir := t.TempDir()
 
-	// Build a realistic MyHomeIP.app zip payload for v9.1.2
-	buildSrcApp := filepath.Join(workDir, "build", "MyHomeIP.app")
+	// Build a realistic XyHomeIP.app zip payload for v9.1.2
+	buildSrcApp := filepath.Join(workDir, "build", "XyHomeIP.app")
 	if err := os.MkdirAll(filepath.Join(buildSrcApp, "Contents/MacOS"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	newDaemonPayload := "#!/bin/sh\necho myhomeipd-v9.1.2\n"
-	newUIPayload := "#!/bin/sh\necho myhomeip-ui-v9.1.2\n"
-	if err := os.WriteFile(filepath.Join(buildSrcApp, "Contents/MacOS/myhomeipd"), []byte(newDaemonPayload), 0o755); err != nil {
+	newDaemonPayload := "#!/bin/sh\necho xyhomeipd-v9.1.2\n"
+	newUIPayload := "#!/bin/sh\necho xyhomeip-ui-v9.1.2\n"
+	if err := os.WriteFile(filepath.Join(buildSrcApp, "Contents/MacOS/xyhomeipd"), []byte(newDaemonPayload), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(buildSrcApp, "Contents/MacOS/MyHomeIP"), []byte(newUIPayload), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(buildSrcApp, "Contents/MacOS/XyHomeIP"), []byte(newUIPayload), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2321,7 +2321,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 	if runtime.GOARCH == "amd64" {
 		archSuffix = "amd64"
 	}
-	zipAssetName := fmt.Sprintf("MyHomeIP-v9.1.2-macos-%s.zip", archSuffix)
+	zipAssetName := fmt.Sprintf("XyHomeIP-v9.1.2-macos-%s.zip", archSuffix)
 	zipPath := filepath.Join(workDir, zipAssetName)
 	if out, err := exec.Command("/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent", buildSrcApp, zipPath).CombinedOutput(); err != nil {
 		t.Fatalf("ditto zip failed: %s (%v)", string(out), err)
@@ -2333,15 +2333,15 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 	sumArr := sha256.Sum256(zipBytes)
 	validSHA := hex.EncodeToString(sumArr[:])
 
-	// Prepare existing target /Applications/MyHomeIP.app inside isolated TempDir
-	targetApp := filepath.Join(workDir, "Applications", "MyHomeIP.app")
+	// Prepare existing target /Applications/XyHomeIP.app inside isolated TempDir
+	targetApp := filepath.Join(workDir, "Applications", "XyHomeIP.app")
 	if err := os.MkdirAll(filepath.Join(targetApp, "Contents/MacOS"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/myhomeipd"), []byte("old-v2.2.6"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/xyhomeipd"), []byte("old-v2.2.6"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/MyHomeIP"), []byte("old-ui-v2.2.6"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/XyHomeIP"), []byte("old-ui-v2.2.6"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -2375,15 +2375,15 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 	const fallbackToken = "ghp_readonly_test_token_123"
 	var ghSrvURL string
 	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/NoDeskAI/my-home-ip/releases.atom" && serveAtomFeed.Load() {
+		if r.URL.Path == "/Xy718/XyHomeIP/releases.atom" && serveAtomFeed.Load() {
 			w.Header().Set("Content-Type", "application/atom+xml")
 			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <entry>
     <id>tag:github.com,2008:Repository/1/v9.1.2</id>
     <updated>2026-12-01T06:30:00Z</updated>
-    <link rel="alternate" type="text/html" href="%s/NoDeskAI/my-home-ip/releases/tag/v9.1.2"/>
-    <title>MyHomeIP v9.1.2</title>
+    <link rel="alternate" type="text/html" href="%s/Xy718/XyHomeIP/releases/tag/v9.1.2"/>
+    <title>XyHomeIP v9.1.2</title>
     <content type="html">&lt;h3&gt;Atom Fallback&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Zero API quota&lt;/li&gt;&lt;/ul&gt;</content>
   </entry>
 </feed>`, ghSrvURL)
@@ -2394,14 +2394,14 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/repos/NoDeskAI/my-home-ip/releases":
+		case "/repos/Xy718/XyHomeIP/releases":
 			releases := []map[string]any{
 				{
 					"tag_name":   "v9.9.9",
 					"draft":      true,
 					"prerelease": false,
 					"assets": []map[string]any{
-						{"id": 1, "name": "MyHomeIP-v9.9.9-macos-arm64.zip", "url": ghSrvURL + "/repos/NoDeskAI/my-home-ip/releases/assets/1", "size": len(zipBytes)},
+						{"id": 1, "name": "XyHomeIP-v9.9.9-macos-arm64.zip", "url": ghSrvURL + "/repos/Xy718/XyHomeIP/releases/assets/1", "size": len(zipBytes)},
 					},
 				},
 				{
@@ -2409,7 +2409,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 					"draft":      false,
 					"prerelease": true,
 					"assets": []map[string]any{
-						{"id": 2, "name": "MyHomeIP-v9.9.8-macos-arm64.zip", "url": ghSrvURL + "/repos/NoDeskAI/my-home-ip/releases/assets/2", "size": len(zipBytes)},
+						{"id": 2, "name": "XyHomeIP-v9.9.8-macos-arm64.zip", "url": ghSrvURL + "/repos/Xy718/XyHomeIP/releases/assets/2", "size": len(zipBytes)},
 					},
 				},
 				{
@@ -2417,7 +2417,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 					"draft":      false,
 					"prerelease": false,
 					"assets": []map[string]any{
-						{"id": 3, "name": "MyHomeIP-v9.9.7-macos-arm64.zip", "url": ghSrvURL + "/repos/NoDeskAI/my-home-ip/releases/assets/3", "size": len(zipBytes)},
+						{"id": 3, "name": "XyHomeIP-v9.9.7-macos-arm64.zip", "url": ghSrvURL + "/repos/Xy718/XyHomeIP/releases/assets/3", "size": len(zipBytes)},
 					},
 				},
 				{
@@ -2427,7 +2427,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 					"prerelease":   false,
 					"published_at": "2026-11-29T10:00:00Z",
 					"assets": []map[string]any{
-						{"id": 4, "name": zipAssetName, "url": ghSrvURL + "/repos/NoDeskAI/my-home-ip/releases/assets/4", "size": len(zipBytes)},
+						{"id": 4, "name": zipAssetName, "url": ghSrvURL + "/repos/Xy718/XyHomeIP/releases/assets/4", "size": len(zipBytes)},
 					},
 				},
 				{
@@ -2436,19 +2436,19 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 					"draft":        false,
 					"prerelease":   false,
 					"published_at": "2026-12-01T06:30:00Z",
-					"html_url":     "https://github.com/NoDeskAI/my-home-ip/releases/tag/v9.1.2",
+					"html_url":     "https://github.com/Xy718/XyHomeIP/releases/tag/v9.1.2",
 					"assets": []map[string]any{
 						{
 							"id":                   101,
 							"name":                 zipAssetName,
-							"url":                  ghSrvURL + "/repos/NoDeskAI/my-home-ip/releases/assets/101",
+							"url":                  ghSrvURL + "/repos/Xy718/XyHomeIP/releases/assets/101",
 							"browser_download_url": s3Srv.URL + "/signed/zip",
 							"size":                 len(zipBytes),
 						},
 						{
 							"id":                   102,
 							"name":                 "SHA256SUMS.txt",
-							"url":                  ghSrvURL + "/repos/NoDeskAI/my-home-ip/releases/assets/102",
+							"url":                  ghSrvURL + "/repos/Xy718/XyHomeIP/releases/assets/102",
 							"browser_download_url": s3Srv.URL + "/signed/sums",
 							"size":                 96,
 						},
@@ -2482,7 +2482,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	if snapUpd := store.Snapshot().Update; snapUpd.Repo != "" || snapUpd.GitHubToken != "" {
-		t.Fatalf("expected NormalizeUpdateConfig to clear non-NoDeskAI repo & legacy token on startup, got %+v", snapUpd)
+		t.Fatalf("expected NormalizeUpdateConfig to clear non-Xy718 repo & legacy token on startup, got %+v", snapUpd)
 	}
 
 	_, _ = store.Update(func(c *model.AppConfig) error {
@@ -2509,7 +2509,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 			rdr = strings.NewReader(body)
 		}
 		req, _ := http.NewRequest(method, ts.URL+path, rdr)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -2522,14 +2522,14 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 		return resp.StatusCode, b
 	}
 
-	// 1. Public unauthenticated check -> succeeds with zero token against NoDeskAI/my-home-ip (ignoring draft/prerelease/beta)
+	// 1. Public unauthenticated check -> succeeds with zero token against Xy718/XyHomeIP (ignoring draft/prerelease/beta)
 	code, raw := callAPI(http.MethodPost, "/api/update/check", `{}`)
 	if code != 200 {
 		t.Fatalf("POST /api/update/check status=%d body=%s", code, string(raw))
 	}
 	var stPublic daemon.UpdateStatus
 	_ = json.Unmarshal(raw, &stPublic)
-	if !stPublic.HasUpdate || stPublic.LatestVersion != "9.1.2" || stPublic.Repo != "NoDeskAI/my-home-ip" || stPublic.Error != "" {
+	if !stPublic.HasUpdate || stPublic.LatestVersion != "9.1.2" || stPublic.Repo != "Xy718/XyHomeIP" || stPublic.Error != "" {
 		t.Fatalf("unexpected public update status: %+v", stPublic)
 	}
 
@@ -2566,7 +2566,7 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 	if code != http.StatusBadRequest || !strings.Contains(string(raw), "SHA256 校验不一致") {
 		t.Fatalf("expected SHA256 mismatch error (400), got %d: %s", code, string(raw))
 	}
-	stillOld, _ := os.ReadFile(filepath.Join(targetApp, "Contents/MacOS/myhomeipd"))
+	stillOld, _ := os.ReadFile(filepath.Join(targetApp, "Contents/MacOS/xyhomeipd"))
 	if string(stillOld) != "old-v2.2.6" {
 		t.Fatalf("existing app bundle was modified despite SHA256 mismatch: %q", string(stillOld))
 	}
@@ -2582,13 +2582,13 @@ func TestPrivateRepoAutoUpdateCheckVerifyAndSwap(t *testing.T) {
 	if stDone.Phase != "done" || stDone.ProgressPct != 100 || stDone.HasUpdate {
 		t.Fatalf("expected phase=done progress=100 has_update=false, got %+v", stDone)
 	}
-	swappedDaemon, err := os.ReadFile(filepath.Join(targetApp, "Contents/MacOS/myhomeipd"))
+	swappedDaemon, err := os.ReadFile(filepath.Join(targetApp, "Contents/MacOS/xyhomeipd"))
 	if err != nil || string(swappedDaemon) != newDaemonPayload {
-		t.Fatalf("expected swapped myhomeipd payload %q, got %q (err=%v)", newDaemonPayload, string(swappedDaemon), err)
+		t.Fatalf("expected swapped xyhomeipd payload %q, got %q (err=%v)", newDaemonPayload, string(swappedDaemon), err)
 	}
-	swappedUI, err := os.ReadFile(filepath.Join(targetApp, "Contents/MacOS/MyHomeIP"))
+	swappedUI, err := os.ReadFile(filepath.Join(targetApp, "Contents/MacOS/XyHomeIP"))
 	if err != nil || string(swappedUI) != newUIPayload {
-		t.Fatalf("expected swapped MyHomeIP UI payload %q, got %q (err=%v)", newUIPayload, string(swappedUI), err)
+		t.Fatalf("expected swapped XyHomeIP UI payload %q, got %q (err=%v)", newUIPayload, string(swappedUI), err)
 	}
 
 	// 5. Clear temporary test token
@@ -2638,7 +2638,7 @@ func TestSettingsBypassPoolAndVPNDirectResolution(t *testing.T) {
 			rdr = strings.NewReader(body)
 		}
 		req, _ := http.NewRequest(method, ts.URL+"/api/settings", rdr)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -2892,7 +2892,7 @@ func TestMultiSubscriptionProfileSwitchingIsolation(t *testing.T) {
 			rdr = strings.NewReader(body)
 		}
 		req := httptest.NewRequest(method, path, rdr)
-		req.Header.Set("X-MyHomeIP-Token", tok)
+		req.Header.Set("X-XyHomeIP-Token", tok)
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -3340,7 +3340,7 @@ func TestAutoTransitIntervalSettingsAPI(t *testing.T) {
 			rBody = strings.NewReader(body)
 		}
 		req, _ := http.NewRequest(method, ts.URL+"/api/settings", rBody)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -3429,7 +3429,7 @@ func TestAutoStartSettingsLifecycle(t *testing.T) {
 
 	srv := daemon.NewServer(store, "", fakeHome)
 	defer srv.Shutdown()
-	srv.Updater().ConfigureForTest("http://127.0.0.1:1", "/Applications/MyHomeIP.app")
+	srv.Updater().ConfigureForTest("http://127.0.0.1:1", "/Applications/XyHomeIP.app")
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -3439,7 +3439,7 @@ func TestAutoStartSettingsLifecycle(t *testing.T) {
 			rdr = strings.NewReader(body)
 		}
 		req, _ := http.NewRequest(method, ts.URL+path, rdr)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -3465,13 +3465,13 @@ func TestAutoStartSettingsLifecycle(t *testing.T) {
 		t.Fatalf("expected auto_start=true after POST, got code=%d body=%+v", code, postOn)
 	}
 	if runtime.GOOS == "darwin" {
-		plistPath := filepath.Join(fakeHome, "Library", "LaunchAgents", "local.myhomeip.app.plist")
+		plistPath := filepath.Join(fakeHome, "Library", "LaunchAgents", "local.xyhomeip.app.plist")
 		b, rErr := os.ReadFile(plistPath)
 		if rErr != nil {
 			t.Fatalf("expected LaunchAgent plist at %s: %v", plistPath, rErr)
 		}
 		txt := string(b)
-		if !strings.Contains(txt, "local.myhomeip.app") || !strings.Contains(txt, "--silent") {
+		if !strings.Contains(txt, "local.xyhomeip.app") || !strings.Contains(txt, "--silent") {
 			t.Fatalf("unexpected LaunchAgent plist content: %s", txt)
 		}
 	}
@@ -3482,7 +3482,7 @@ func TestAutoStartSettingsLifecycle(t *testing.T) {
 		t.Fatalf("expected auto_start=false after disable, got code=%d body=%+v", code, postOff)
 	}
 	if runtime.GOOS == "darwin" {
-		plistPath := filepath.Join(fakeHome, "Library", "LaunchAgents", "local.myhomeip.app.plist")
+		plistPath := filepath.Join(fakeHome, "Library", "LaunchAgents", "local.xyhomeip.app.plist")
 		if _, sErr := os.Stat(plistPath); !os.IsNotExist(sErr) {
 			t.Fatalf("expected LaunchAgent plist removed, stat err=%v", sErr)
 		}
@@ -3634,7 +3634,7 @@ func TestOrphanPortConflictAutoRemapAndMonitorTelemetry(t *testing.T) {
 	defer ts.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/monitor", nil)
-	req.Header.Set("X-MyHomeIP-Token", store.Token())
+	req.Header.Set("X-XyHomeIP-Token", store.Token())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -3671,13 +3671,13 @@ func TestCrossPlatformPortAndProcessPathNormalization(t *testing.T) {
 
 	// 2. Verify IsInternalEngineProcess & BaseName across Windows and macOS paths
 	internalPaths := []string{
-		`C:\Users\demo\AppData\Local\Programs\MyHomeIP\myhomeipd.exe`,
-		`D:\MyHomeIP\SING-BOX.EXE`,
-		`myhomeipd.exe`,
+		`C:\Users\demo\AppData\Local\Programs\XyHomeIP\xyhomeipd.exe`,
+		`D:\XyHomeIP\SING-BOX.EXE`,
+		`xyhomeipd.exe`,
 		`sing-box.exe`,
-		`/Applications/MyHomeIP.app/Contents/MacOS/myhomeipd`,
-		`/Applications/MyHomeIP.app/Contents/MacOS/sing-box`,
-		`myhomeipd`,
+		`/Applications/XyHomeIP.app/Contents/MacOS/xyhomeipd`,
+		`/Applications/XyHomeIP.app/Contents/MacOS/sing-box`,
+		`xyhomeipd`,
 		`sing-box`,
 	}
 	for _, p := range internalPaths {
@@ -3687,7 +3687,7 @@ func TestCrossPlatformPortAndProcessPathNormalization(t *testing.T) {
 	}
 	externalPaths := []string{
 		`C:\Program Files\Google\Chrome\Application\chrome.exe`,
-		`C:\Program Files\MyHomeIP\MyHomeIP.exe`,
+		`C:\Program Files\XyHomeIP\XyHomeIP.exe`,
 		`/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
 		`chrome`,
 	}
@@ -3882,7 +3882,7 @@ func TestHealthWarningsAndOutboundErrorDetection(t *testing.T) {
 	defer ts.Close()
 
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/status", nil)
-	req.Header.Set("X-MyHomeIP-Token", store.Token())
+	req.Header.Set("X-XyHomeIP-Token", store.Token())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -3917,20 +3917,20 @@ func TestHealthWarningsAndOutboundErrorDetection(t *testing.T) {
 }
 
 func TestWindowsOrphanSingBoxMatcherAndTUNSubnetAnd503Error(t *testing.T) {
-	installDir := `C:\Users\demo\AppData\Local\Programs\MyHomeIP`
+	installDir := `C:\Users\demo\AppData\Local\Programs\XyHomeIP`
 
 	matchCases := []struct {
 		cand string
 		dir  string
 		want bool
 	}{
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\sing-box.exe`, installDir, true},
-		{`c:/users/demo/appdata/local/programs/myhomeip/SING-BOX.EXE`, installDir, true},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\sing-box.exe.old`, installDir, true},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\sing-box.exe.old.179664`, installDir, true},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\sing-box.exe`, installDir, true},
+		{`c:/users/demo/appdata/local/programs/xyhomeip/SING-BOX.EXE`, installDir, true},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\sing-box.exe.old`, installDir, true},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\sing-box.exe.old.179664`, installDir, true},
 		{`D:\Tools\sing-box\sing-box.exe`, installDir, false},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\MyHomeIP.exe.old`, installDir, false},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\sub\sing-box.exe`, installDir, false},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\XyHomeIP.exe.old`, installDir, false},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\sub\sing-box.exe`, installDir, false},
 	}
 	for _, tc := range matchCases {
 		if got := singbox.IsSameDirSingBoxExecutable(tc.cand, tc.dir); got != tc.want {
@@ -3963,17 +3963,17 @@ func TestWindowsOrphanSingBoxMatcherAndTUNSubnetAnd503Error(t *testing.T) {
 			URI:      "socks5://198.51.100.20:10801",
 		},
 	}
-	rawCfg, err := singbox.BuildConfigWithOptions(cfg, netenv.EnvironmentSnapshot{PhysicalInterface: "en0"}, true, 21901, 0, "", "MyHomeIP|198.51.100.5/30")
+	rawCfg, err := singbox.BuildConfigWithOptions(cfg, netenv.EnvironmentSnapshot{PhysicalInterface: "en0"}, true, 21901, 0, "", "XyHomeIP|198.51.100.5/30")
 	if err != nil {
 		t.Fatalf("BuildConfigWithOptions failed: %v", err)
 	}
 	inbounds, _ := rawCfg["inbounds"].([]map[string]any)
 	foundTUN := false
 	for _, ib := range inbounds {
-		if ib["tag"] == "tun-myhomeip" {
+		if ib["tag"] == "tun-xyhomeip" {
 			foundTUN = true
-			if ib["interface_name"] != "MyHomeIP" {
-				t.Fatalf("expected interface_name=MyHomeIP, got %v", ib["interface_name"])
+			if ib["interface_name"] != "XyHomeIP" {
+				t.Fatalf("expected interface_name=XyHomeIP, got %v", ib["interface_name"])
 			}
 			addrs, _ := ib["address"].([]string)
 			if len(addrs) != 1 || addrs[0] != "198.51.100.5/30" {
@@ -3982,7 +3982,7 @@ func TestWindowsOrphanSingBoxMatcherAndTUNSubnetAnd503Error(t *testing.T) {
 		}
 	}
 	if !foundTUN {
-		t.Fatalf("expected tun-myhomeip inbound in generated config")
+		t.Fatalf("expected tun-xyhomeip inbound in generated config")
 	}
 
 	ev503, ok := singbox.ParseSingBoxOutboundErrorLine("+0800 2026-12-07 17:08:10 \x1b[31mERROR\x1b[0m [42 120ms] connection: open connection to www.gstatic.com:443 using outbound/trojan[cnode-demo01]: unexpected HTTP response status: 503")
@@ -4029,7 +4029,7 @@ func TestSingBoxStartupTimeoutAndTUNHonestSwitchState(t *testing.T) {
 		21901,
 		0,
 		"",
-		"MyHomeIP",
+		"XyHomeIP",
 	)
 	if err != nil {
 		t.Fatalf("BuildConfigWithOptions failed: %v", err)
@@ -4043,19 +4043,19 @@ func TestSingBoxStartupTimeoutAndTUNHonestSwitchState(t *testing.T) {
 }
 
 func TestSameDirDaemonMatcherAndAsyncBootPingReadiness(t *testing.T) {
-	installDir := `C:\Users\demo\AppData\Local\Programs\MyHomeIP`
+	installDir := `C:\Users\demo\AppData\Local\Programs\XyHomeIP`
 	cases := []struct {
 		cand string
 		dir  string
 		want bool
 	}{
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\myhomeipd.exe`, installDir, true},
-		{`c:/users/demo/appdata/local/programs/myhomeip/MYHOMEIPD.EXE`, installDir, true},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\myhomeipd.exe.old`, installDir, true},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\myhomeipd.exe.old.9988`, installDir, true},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\MyHomeIP.exe`, installDir, false},
-		{`C:\Users\demo\AppData\Local\Programs\MyHomeIP\sing-box.exe`, installDir, false},
-		{`D:\Other\MyHomeIP\myhomeipd.exe`, installDir, false},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\xyhomeipd.exe`, installDir, true},
+		{`c:/users/demo/appdata/local/programs/xyhomeip/XYHOMEIPD.EXE`, installDir, true},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\xyhomeipd.exe.old`, installDir, true},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\xyhomeipd.exe.old.9988`, installDir, true},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\XyHomeIP.exe`, installDir, false},
+		{`C:\Users\demo\AppData\Local\Programs\XyHomeIP\sing-box.exe`, installDir, false},
+		{`D:\Other\XyHomeIP\xyhomeipd.exe`, installDir, false},
 	}
 	for _, tc := range cases {
 		if got := singbox.IsSameDirDaemonExecutable(tc.cand, tc.dir); got != tc.want {
@@ -4090,7 +4090,7 @@ func TestSameDirDaemonMatcherAndAsyncBootPingReadiness(t *testing.T) {
 	statusDone := make(chan int, 1)
 	go func() {
 		req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/status", nil)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		resp, sErr := http.DefaultClient.Do(req)
 		if sErr != nil {
 			statusDone <- -1
@@ -4121,15 +4121,15 @@ func TestSameDirDaemonMatcherAndAsyncBootPingReadiness(t *testing.T) {
 
 func TestWinTunSelfHealingGUIDMatcherAndCandidateRotation(t *testing.T) {
 	// 1. Verify ComputeSingTunWindowsGUID matches little-endian windows.GUID layout of md5("wintun"+name)
-	guid0 := singbox.ComputeSingTunWindowsGUID("MyHomeIP")
-	guid1 := singbox.ComputeSingTunWindowsGUID("MyHomeIP-Tun1")
+	guid0 := singbox.ComputeSingTunWindowsGUID("XyHomeIP")
+	guid1 := singbox.ComputeSingTunWindowsGUID("XyHomeIP-Tun1")
 	if len(guid0) != 38 || guid0[0] != '{' || guid0[37] != '}' {
 		t.Fatalf("expected braced 38-char GUID, got %q", guid0)
 	}
 	if guid0 == guid1 {
 		t.Fatalf("expected distinct WinTun GUIDs across rotated candidate names, both were %q", guid0)
 	}
-	rawSum := md5.Sum([]byte("wintunMyHomeIP"))
+	rawSum := md5.Sum([]byte("wintunXyHomeIP"))
 	wantPrefix := fmt.Sprintf("{%08x-%04x-%04x-",
 		binary.LittleEndian.Uint32(rawSum[0:4]),
 		binary.LittleEndian.Uint16(rawSum[4:6]),
@@ -4139,7 +4139,7 @@ func TestWinTunSelfHealingGUIDMatcherAndCandidateRotation(t *testing.T) {
 		t.Fatalf("expected little-endian GUID prefix %q, got %q", wantPrefix, guid0)
 	}
 
-	// 2. Verify IsMyHomeIPWinTunDevice matches ONLY MyHomeIP* WinTun nodes (including unnamed ghost SWD\WINTUN nodes)
+	// 2. Verify IsXyHomeIPWinTunDevice matches ONLY XyHomeIP* WinTun nodes (including unnamed ghost SWD\WINTUN nodes)
 	// and strictly rejects physical NICs and third-party VPN/proxy adapters.
 	metaGUID := singbox.ComputeSingTunWindowsGUID("Meta")
 	tailscaleGUID := singbox.ComputeSingTunWindowsGUID("Tailscale")
@@ -4152,15 +4152,15 @@ func TestWinTunSelfHealingGUIDMatcherAndCandidateRotation(t *testing.T) {
 		want         bool
 	}{
 		{
-			name:         "named MyHomeIP WinTun node",
+			name:         "named XyHomeIP WinTun node",
 			instanceID:   `SWD\WINTUN\` + strings.ToUpper(guid0),
 			hardwareID:   "Wintun",
-			friendlyName: "MyHomeIP",
+			friendlyName: "XyHomeIP",
 			deviceDesc:   "Wintun Userspace Tunnel",
 			want:         true,
 		},
 		{
-			name:         "half-created unnamed ghost MyHomeIP SWD\\WINTUN node",
+			name:         "half-created unnamed ghost XyHomeIP SWD\\WINTUN node",
 			instanceID:   `SWD\WINTUN\` + strings.ToUpper(guid0),
 			hardwareID:   "Wintun",
 			friendlyName: "",
@@ -4168,7 +4168,7 @@ func TestWinTunSelfHealingGUIDMatcherAndCandidateRotation(t *testing.T) {
 			want:         true,
 		},
 		{
-			name:         "rotated MyHomeIP-Tun1 ghost node with generic desc",
+			name:         "rotated XyHomeIP-Tun1 ghost node with generic desc",
 			instanceID:   `SWD\WINTUN\` + guid1,
 			hardwareID:   "",
 			friendlyName: "Wintun Userspace Tunnel #2",
@@ -4217,21 +4217,21 @@ func TestWinTunSelfHealingGUIDMatcherAndCandidateRotation(t *testing.T) {
 		},
 	}
 	for _, tc := range devCases {
-		got := singbox.IsMyHomeIPWinTunDevice(tc.instanceID, tc.hardwareID, tc.friendlyName, tc.deviceDesc)
+		got := singbox.IsXyHomeIPWinTunDevice(tc.instanceID, tc.hardwareID, tc.friendlyName, tc.deviceDesc)
 		if got != tc.want {
-			t.Fatalf("%s: IsMyHomeIPWinTunDevice(%q, %q, %q, %q) = %v, want %v",
+			t.Fatalf("%s: IsXyHomeIPWinTunDevice(%q, %q, %q, %q) = %v, want %v",
 				tc.name, tc.instanceID, tc.hardwareID, tc.friendlyName, tc.deviceDesc, got, tc.want)
 		}
 	}
 
 	// 3. Verify BuildWindowsTUNCandidates prioritizes previously validated adapter name without duplicates
 	defCands := singbox.BuildWindowsTUNCandidates("")
-	if len(defCands) < 3 || defCands[0] != "MyHomeIP" || defCands[1] != "MyHomeIP-Tun1" {
+	if len(defCands) < 3 || defCands[0] != "XyHomeIP" || defCands[1] != "XyHomeIP-Tun1" {
 		t.Fatalf("unexpected default Windows TUN candidates: %+v", defCands)
 	}
-	rotCands := singbox.BuildWindowsTUNCandidates("MyHomeIP-Tun1")
-	if len(rotCands) != len(defCands) || rotCands[0] != "MyHomeIP-Tun1" || rotCands[1] != "MyHomeIP" {
-		t.Fatalf("expected preferred MyHomeIP-Tun1 moved to front without duplicates, got %+v", rotCands)
+	rotCands := singbox.BuildWindowsTUNCandidates("XyHomeIP-Tun1")
+	if len(rotCands) != len(defCands) || rotCands[0] != "XyHomeIP-Tun1" || rotCands[1] != "XyHomeIP" {
+		t.Fatalf("expected preferred XyHomeIP-Tun1 moved to front without duplicates, got %+v", rotCands)
 	}
 }
 
@@ -4261,7 +4261,7 @@ func TestRuleModeGeositeGeoipResolveAndTUNGamingDirectPath(t *testing.T) {
 	}
 
 	// 3. BuildConfig in rule + TUN mode: verify domestic-first dns.final, embedded rule-sets, action:resolve before geoip-cn,
-	// mixed TUN stack, NO sni-bridge-clash, and NO global tun-myhomeip UDP 443 reject.
+	// mixed TUN stack, NO sni-bridge-clash, and NO global tun-xyhomeip UDP 443 reject.
 	cfg := model.DefaultConfig()
 	cfg.TunEnabled = true
 	cfg.Clash.Enabled = true
@@ -4315,11 +4315,11 @@ func TestRuleModeGeositeGeoipResolveAndTUNGamingDirectPath(t *testing.T) {
 	geositeCNIdx, geositeNonCNIdx, resolveIdx, geoipCNIdx := -1, -1, -1, -1
 	for idx, r := range routeRules {
 		if r["action"] == "reject" {
-			if inbs, ok := r["inbound"].([]string); ok && len(inbs) == 1 && inbs[0] == "tun-myhomeip" {
+			if inbs, ok := r["inbound"].([]string); ok && len(inbs) == 1 && inbs[0] == "tun-xyhomeip" {
 				ports, _ := r["port"].([]int)
 				isDoT853Only := len(ports) == 1 && ports[0] == 853
 				if !isDoT853Only {
-					t.Fatalf("tun-myhomeip must NOT globally reject UDP 443 in general proxy mode: %+v", r)
+					t.Fatalf("tun-xyhomeip must NOT globally reject UDP 443 in general proxy mode: %+v", r)
 				}
 			}
 		}
@@ -4640,7 +4640,7 @@ func TestForcedDirectBypassAppsOverridesGlobalSeriesTUNAndDispatcher(t *testing.
 
 	doReq := func(method, path, body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		if body != "" {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -5184,7 +5184,7 @@ proxies:
 		PhysicalInterface: "WLAN 2",
 		LocalSubnets:      []string{"10.0.0.0/8", "127.0.0.0/8", "192.168.0.0/16"},
 	}
-	sbBefore, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24701, 24703, "sec123", "MyHomeIP|198.51.100.1/30", workDir)
+	sbBefore, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24701, 24703, "sec123", "XyHomeIP|198.51.100.1/30", workDir)
 	if err != nil {
 		t.Fatalf("BuildConfigWithWorkDir failed: %v", err)
 	}
@@ -5208,13 +5208,13 @@ proxies:
 			inbs, _ := r["inbound"].([]string)
 			ports, _ := r["port"].([]int)
 			_, hasProc := r["process_name"]
-			if !hasProc && len(inbs) == 1 && inbs[0] == "tun-myhomeip" && len(ports) == 1 && ports[0] == 53 {
+			if !hasProc && len(inbs) == 1 && inbs[0] == "tun-xyhomeip" && len(ports) == 1 && ports[0] == 53 {
 				tunDNSHijackIdx = i
 			}
 		}
 	}
 	if tunDNSHijackIdx < 0 || ipPrivateIdx < 0 || tunDNSHijackIdx >= ipPrivateIdx {
-		t.Fatalf("expected tun-myhomeip port-53 hijack-dns (idx=%d) strictly BEFORE ip_is_private (idx=%d):\n%s",
+		t.Fatalf("expected tun-xyhomeip port-53 hijack-dns (idx=%d) strictly BEFORE ip_is_private (idx=%d):\n%s",
 			tunDNSHijackIdx, ipPrivateIdx, string(rawBefore))
 	}
 
@@ -5234,7 +5234,7 @@ proxies:
 	cfgAfter.Clash.Nodes[0].LatencyMs = 28
 	cfgAfter.Clash.Nodes[1].LatencyMs = 165
 
-	sbAfter, err := singbox.BuildConfigWithWorkDir(cfgAfter, env, true, 24701, 24703, "sec123", "MyHomeIP|198.51.100.1/30", workDir)
+	sbAfter, err := singbox.BuildConfigWithWorkDir(cfgAfter, env, true, 24701, 24703, "sec123", "XyHomeIP|198.51.100.1/30", workDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5370,7 +5370,7 @@ proxies:
 		},
 	}
 
-	sbMap, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24801, 24803, "sec456", "MyHomeIP|198.51.100.1/30", workDir)
+	sbMap, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24801, 24803, "sec456", "XyHomeIP|198.51.100.1/30", workDir)
 	if err != nil {
 		t.Fatalf("BuildConfigWithWorkDir failed: %v", err)
 	}
@@ -5398,13 +5398,13 @@ proxies:
 		t.Fatalf("expected experimental.cache_file.store_fakeip=true, got %+v", expObj)
 	}
 
-	// Verify DNS rule precedence: myhomeipd, BypassApps, VPN Split-DNS, bypassDomains, and NCSI filter precede dns-fakeip!
+	// Verify DNS rule precedence: xyhomeipd, BypassApps, VPN Split-DNS, bypassDomains, and NCSI filter precede dns-fakeip!
 	dnsRules := dnsObj["rules"].([]map[string]any)
 	daemonDNSIdx, bypassAppDNSIdx, vpnDNSIdx, ncsiDNSIdx, httpsPredefIdx, fakeIPRuleIdx := -1, -1, -1, -1, -1, -1
 	for i, dr := range dnsRules {
 		b, _ := json.Marshal(dr)
 		s := string(b)
-		if strings.Contains(s, "myhomeipd") && dr["server"] == "dns-direct" && daemonDNSIdx < 0 {
+		if strings.Contains(s, "xyhomeipd") && dr["server"] == "dns-direct" && daemonDNSIdx < 0 {
 			daemonDNSIdx = i
 		}
 		if strings.Contains(s, "directgame") && dr["server"] == "dns-direct" && bypassAppDNSIdx < 0 {
@@ -5559,7 +5559,7 @@ proxies:
 		PhysicalInterface: "WLAN 2",
 		LocalSubnets:      []string{"127.0.0.0/8", "192.168.0.0/16"},
 	}
-	sbMap, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24811, 24813, "sec789", "MyHomeIP|198.51.100.1/30", workDir)
+	sbMap, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24811, 24813, "sec789", "XyHomeIP|198.51.100.1/30", workDir)
 	if err != nil {
 		t.Fatalf("BuildConfigWithWorkDir failed: %v", err)
 	}
@@ -5591,10 +5591,10 @@ proxies:
 	}
 
 	// 3. Verify Windows persistent elevated Scheduled Task XML builder & <Command> parser
-	exePath := `C:\Users\张三 & Admin\AppData\Local\Programs\MyHomeIP\myhomeipd.exe`
-	cfgPath := `C:\Users\张三 & Admin\AppData\Roaming\MyHomeIP`
+	exePath := `C:\Users\张三 & Admin\AppData\Local\Programs\XyHomeIP\xyhomeipd.exe`
+	cfgPath := `C:\Users\张三 & Admin\AppData\Roaming\XyHomeIP`
 	homePath := `C:\Users\张三 & Admin`
-	sbPath := `C:\Users\张三 & Admin\AppData\Local\Programs\MyHomeIP\sing-box.exe`
+	sbPath := `C:\Users\张三 & Admin\AppData\Local\Programs\XyHomeIP\sing-box.exe`
 	xmlText := netenv.BuildWindowsElevatedTaskXML("S-1-5-21-1000-2000-3000-500", exePath, cfgPath, homePath, sbPath)
 	for _, requiredFragment := range []string{
 		"<RunLevel>HighestAvailable</RunLevel>",
@@ -5823,7 +5823,7 @@ proxies:
 	postBody := bytes.NewBufferString(`{"direct_dns_mode":"system"}`)
 	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/settings", postBody)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-MyHomeIP-Token", st.Token())
+	req.Header.Set("X-XyHomeIP-Token", st.Token())
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -5837,7 +5837,7 @@ proxies:
 	}
 
 	stReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/status", nil)
-	stReq.Header.Set("X-MyHomeIP-Token", st.Token())
+	stReq.Header.Set("X-XyHomeIP-Token", st.Token())
 	stResp, err := http.DefaultClient.Do(stReq)
 	if err != nil {
 		t.Fatal(err)
@@ -5885,7 +5885,7 @@ proxies:
 			},
 		}
 
-		sbMap, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24831, 24833, "sec-icmp", "MyHomeIP|198.51.100.1/30", workDir)
+		sbMap, err := singbox.BuildConfigWithWorkDir(cfg, env, true, 24831, 24833, "sec-icmp", "XyHomeIP|198.51.100.1/30", workDir)
 		if err != nil {
 			t.Fatalf("[%s] BuildConfigWithWorkDir failed: %v", mode, err)
 		}
@@ -5907,7 +5907,7 @@ proxies:
 			}
 			nets, _ := rr["network"].([]string)
 			isTUN := false
-			if inbs, ok := rr["inbound"].([]string); ok && len(inbs) == 1 && inbs[0] == "tun-myhomeip" {
+			if inbs, ok := rr["inbound"].([]string); ok && len(inbs) == 1 && inbs[0] == "tun-xyhomeip" {
 				isTUN = true
 			}
 			if isTUN && len(nets) == 1 && nets[0] == "icmp" {
@@ -6283,7 +6283,7 @@ func TestResidentialPurityFailoverKillSwitchSimulateAndTrayState(t *testing.T) {
 			bodyReader = bytes.NewReader(b)
 		}
 		req := httptest.NewRequest(method, path, bodyReader)
-		req.Header.Set("X-MyHomeIP-Token", store.Token())
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
 		rec := httptest.NewRecorder()
 		t0 := time.Now()
 		handler.ServeHTTP(rec, req)
@@ -6718,14 +6718,14 @@ proxies:
 func TestWindowsLockFreeCoreSwitchAndLegacyWinTunDetection(t *testing.T) {
 	// 1. Legacy traffic-box v1.0.0..v1.0.3 static WinTun GUID + deterministic sing-tun GUIDs must be recognized,
 	// while unrelated third-party WinTun adapters (Tailscale/Clash/WireGuard) remain untouched.
-	if !singbox.IsMyHomeIPWinTunDevice(`SWD\WINTUN\{74726166-6669-6362-6F78-000120260300}`, "Wintun", "Unknown Adapter", "Wintun Userspace Tunnel") {
+	if !singbox.IsXyHomeIPWinTunDevice(`SWD\WINTUN\{74726166-6669-6362-6F78-000120260300}`, "Wintun", "Unknown Adapter", "Wintun Userspace Tunnel") {
 		t.Fatal("expected legacy traffic-box WinTun GUID to be recognized for stale cleanup")
 	}
-	detGUID := singbox.ComputeSingTunWindowsGUID("MyHomeIP")
-	if !singbox.IsMyHomeIPWinTunDevice(`SWD\WINTUN\`+detGUID, "Wintun", "", "Wintun Userspace Tunnel") {
-		t.Fatalf("expected deterministic MyHomeIP WinTun GUID %s to be recognized", detGUID)
+	detGUID := singbox.ComputeSingTunWindowsGUID("XyHomeIP")
+	if !singbox.IsXyHomeIPWinTunDevice(`SWD\WINTUN\`+detGUID, "Wintun", "", "Wintun Userspace Tunnel") {
+		t.Fatalf("expected deterministic XyHomeIP WinTun GUID %s to be recognized", detGUID)
 	}
-	if singbox.IsMyHomeIPWinTunDevice(`SWD\WINTUN\{11111111-2222-3333-4444-555555555555}`, "Wintun", "Tailscale", "Wintun Userspace Tunnel") {
+	if singbox.IsXyHomeIPWinTunDevice(`SWD\WINTUN\{11111111-2222-3333-4444-555555555555}`, "Wintun", "Tailscale", "Wintun Userspace Tunnel") {
 		t.Fatal("expected third-party Tailscale WinTun adapter NOT to be matched")
 	}
 

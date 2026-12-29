@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/singbox"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/singbox"
 )
 
 func initPlatformLogging(configDir string) func() {
@@ -17,7 +17,7 @@ func initPlatformLogging(configDir string) func() {
 		return func() {}
 	}
 	_ = os.MkdirAll(configDir, 0o700)
-	logPath := filepath.Join(configDir, "myhomeipd.log")
+	logPath := filepath.Join(configDir, "xyhomeipd.log")
 	flags := os.O_CREATE | os.O_WRONLY | os.O_APPEND
 	if st, err := os.Stat(logPath); err == nil && st.Size() > 512*1024 {
 		flags = os.O_CREATE | os.O_WRONLY | os.O_TRUNC

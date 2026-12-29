@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"unsafe"
 
-	"my-home-ip/internal/netenv"
-	"my-home-ip/internal/procmap"
+	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/procmap"
 )
 
 const (
@@ -135,12 +135,12 @@ func (s *Server) isAutoStartEnabled() bool {
 }
 
 func (s *Server) setAutoStartEnabled(_ bool) error {
-	// Managed by the desktop tray shell (MyHomeIP.exe) and synced into store.AutoStart.
+	// Managed by the desktop tray shell (XyHomeIP.exe) and synced into store.AutoStart.
 	return nil
 }
 
 func notifyWindowsTrayUpdateRestart() bool {
-	clsPtr, err := syscall.UTF16PtrFromString("MyHomeIPTrayHostClass")
+	clsPtr, err := syscall.UTF16PtrFromString("XyHomeIPTrayHostClass")
 	if err != nil {
 		return false
 	}
@@ -463,7 +463,7 @@ func (s *Server) handlePrivilege(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) openConfigDirectoryNative(_ string) (bool, error) {
-	clsPtr, err := syscall.UTF16PtrFromString("MyHomeIPTrayHostClass")
+	clsPtr, err := syscall.UTF16PtrFromString("XyHomeIPTrayHostClass")
 	if err != nil {
 		return false, err
 	}
@@ -477,10 +477,10 @@ func (s *Server) openConfigDirectoryNative(_ string) (bool, error) {
 
 func (s *Server) windowsLocalDataRoot() string {
 	if localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); localAppData != "" {
-		return filepath.Join(localAppData, "MyHomeIP")
+		return filepath.Join(localAppData, "XyHomeIP")
 	}
 	if home := strings.TrimSpace(s.userHome); home != "" {
-		return filepath.Join(home, "AppData", "Local", "MyHomeIP")
+		return filepath.Join(home, "AppData", "Local", "XyHomeIP")
 	}
 	return ""
 }
