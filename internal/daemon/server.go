@@ -29,10 +29,8 @@ import (
 	"xy-home-ip/internal/singbox"
 )
 
-const (
-	DaemonAppID   = "xyhomeip"
-	DaemonVersion = "1.0.2"
-)
+const DaemonVersion = "1.0.2"
+const DaemonAppID = "xyhomeip"
 
 func defaultPhysNICFallback() string {
 	if runtime.GOOS == "windows" {
