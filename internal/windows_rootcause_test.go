@@ -133,11 +133,16 @@ func TestParseOutboundErrorFilteringAndLocalizedMessages(t *testing.T) {
 		t.Fatalf("expected inbound/in-delay-probe error line to be ignored, got %+v", ev)
 	}
 
-	// 2. traffic-box VLESS WebSocket handshake failure on real traffic must be parsed with protocol handshake summary.
+	// 2. traffic-box VLESS WebSocket handshake failure on real traffic (both legacy double-ERROR and clean single-ERROR with inner HTTP status) must be parsed accurately.
 	wsLine := `2026-12-28T18:06:50.567041Z ERROR ERROR outbound/vless[cnode-16dcbe0a9cb6]: dial failed: using outbound/vless[cnode-16dcbe0a9cb6]: WebSocket handshake failed`
 	evWS, ok := singbox.ParseSingBoxOutboundErrorLine(wsLine)
 	if !ok || evWS.OutboundTag != "cnode-16dcbe0a9cb6" || evWS.Summary != "节点协议握手失败，当前节点不可用" {
 		t.Fatalf("unexpected WS handshake parse result: ok=%v ev=%+v", ok, evWS)
+	}
+	wsCleanLine := `2026-12-30T07:50:00.000000Z ERROR outbound/vless[cnode-16dcbe0a9cb6]: dial failed: using outbound/vless[cnode-16dcbe0a9cb6]: WebSocket handshake failed: HTTP error: 503 Service Unavailable`
+	evWSClean, okClean := singbox.ParseSingBoxOutboundErrorLine(wsCleanLine)
+	if !okClean || evWSClean.OutboundTag != "cnode-16dcbe0a9cb6" || evWSClean.Summary != "节点协议握手失败，当前节点不可用" {
+		t.Fatalf("unexpected clean WS handshake parse result: ok=%v ev=%+v", okClean, evWSClean)
 	}
 
 	// 3. Localized Chinese Windows Winsock 10054 error must map to reset/port-blocked summary.

@@ -20,7 +20,7 @@ jobs:
     runs-on: macos-latest
     env:
       TRAFFIC_BOX_REPO: "Xy718/traffic-box"
-      TRAFFIC_BOX_TAG: "v1.0.7"
+      TRAFFIC_BOX_TAG: "v1.0.8"
       SINGBOX_VERSION: "1.13.19"
       WINTUN_VERSION: "0.14.1"
     steps:
@@ -206,10 +206,10 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           cat <<EOF > "$NOTES_FILE"
-          ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.7\` 与 \`sing-box v1.13.19\`）
+          ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.8\` 与 \`sing-box v1.13.19\`）
 
-          - **图标边缘抗锯齿与纯净度优化**：移除应用图标与前端徽标外圈的半透明白边，改为整数像素边界对齐、Apple G2 连续曲率超椭圆轮廓与 4x 超采样遮罩裁切，彻底消除程序坞、任务栏与高对比壁纸下的边缘杂色与半像素虚化。
-          - **构建产物隐私与元数据净化**：补充编译器源路径前缀脱敏映射、macOS 应用包扩展属性清理以及 Windows 归档包宿主元数据剥离，确保双平台发行产物干净可复现。
+          - **内置 \`traffic-box v1.0.8\` 内核升级**：消除出站失败日志的双重 \`ERROR\` 前缀并补全底层握手根因链，对后台 \`urltest\` 自动测速组与 \`in-delay-probe\` 测速探活失败做静默降噪与失效节点单轮短路退避，避免日志刷屏与误触熔断告警。
+          - **全链路隐私与双端构建元数据净化**：对双平台内核、守护进程与安装包补齐源码路径重映射、符号与宿主元数据剥离校验。
           EOF
 
           ASSETS=(

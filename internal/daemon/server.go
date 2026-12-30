@@ -29,7 +29,7 @@ import (
 	"xy-home-ip/internal/singbox"
 )
 
-const DaemonVersion = "1.0.4"
+const DaemonVersion = "1.0.5"
 const DaemonAppID = "xyhomeip"
 
 func defaultPhysNICFallback() string {
