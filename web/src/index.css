@@ -90,3 +90,30 @@
     background: transparent;
   }
 }
+
+/* Radial theme wave transition (View Transitions API) */
+::view-transition-group(root) {
+  animation-duration: 0s;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  display: block;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+html[data-theme-wave="1"],
+html[data-theme-wave="1"] *,
+html[data-theme-wave="1"] *::before,
+html[data-theme-wave="1"] *::after {
+  transition: none !important;
+}

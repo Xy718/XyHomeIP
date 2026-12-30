@@ -181,7 +181,7 @@
 }
 
 - (void)ensureDaemonRunning {
-    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.5";
+    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.6";
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
@@ -685,6 +685,18 @@
         [[WKWebsiteDataStore defaultDataStore] removeDataOfTypes:cacheTypes
                                                    modifiedSince:[NSDate distantPast]
                                                completionHandler:^{}];
+    } else if ([action isEqualToString:@"setTheme"]) {
+        NSString *mode = [dict[@"mode"] isKindOfClass:[NSString class]] ? dict[@"mode"] : @"";
+        if ([mode isEqualToString:@"light"]) {
+            self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+        } else if ([mode isEqualToString:@"dark"]) {
+            self.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        } else if ([mode isEqualToString:@"system"]) {
+            self.window.appearance = nil;
+        } else {
+            BOOL isDark = [dict[@"dark"] boolValue];
+            self.window.appearance = [NSAppearance appearanceNamed:isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        }
     } else if ([action isEqualToString:@"retryDaemon"]) {
         [self ensureDaemonRunning];
         [self injectTokenScriptIntoController:self.webView.configuration.userContentController];

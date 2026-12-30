@@ -1,4 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import {
   Activity,
   AppWindow,
@@ -19,6 +20,7 @@ import {
   Layers,
   ListFilter,
   Loader2,
+  Monitor,
   Moon,
   Pencil,
   Plus,
@@ -126,6 +128,7 @@ declare global {
 }
 
 type NavSection = "clash" | "rules" | "series" | "nodes" | "monitor" | "settings";
+type ThemeMode = "light" | "dark" | "system";
 type MergedRuleFilter = "all" | "custom" | "DIRECT" | "PROXY" | "REJECT";
 type RuleEditorTab = "visual" | "yaml" | "cn";
 type MonitorCategory = "all" | "residential" | "proxy" | "direct";
@@ -748,21 +751,208 @@ function ReleaseNotesView({ markdown }: { markdown: string }) {
 }
 
 export default function App() {
-  const [dark, setDark] = useState(() => {
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
     const saved = localStorage.getItem("xyhomeip_theme");
-    if (saved === "dark") return true;
-    if (saved === "light") return false;
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+    if (saved === "light" || saved === "dark" || saved === "system") {
+      return saved;
+    }
+    return "system";
   });
+  const [systemPrefersDark, setSystemPrefersDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
+  );
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const themeMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const themeModeRef = useRef<ThemeMode>(themeMode);
+  themeModeRef.current = themeMode;
+
+  const dark =
+    themeMode === "dark" ? true : themeMode === "light" ? false : systemPrefersDark;
+  const darkRef = useRef<boolean>(dark);
+  darkRef.current = dark;
 
   const [winMaximized, setWinMaximized] = useState(false);
 
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", dark);
+  const syncNativeShellTheme = useCallback((mode: ThemeMode, isDark: boolean) => {
     if (window.__XYHOMEIP_WIN_SHELL__ && window.chrome?.webview) {
-      window.chrome.webview.postMessage(JSON.stringify({ action: "setTheme", dark }));
+      window.chrome.webview.postMessage(JSON.stringify({ action: "setTheme", dark: isDark, mode }));
     }
-  }, [dark]);
+    if (window.webkit?.messageHandlers?.nativeBridge) {
+      window.webkit.messageHandlers.nativeBridge.postMessage({
+        action: "setTheme",
+        dark: isDark,
+        mode,
+      });
+    }
+  }, []);
+
+  const applyDomTheme = useCallback((isDark: boolean) => {
+    document.documentElement.classList.toggle("dark", isDark);
+    document.documentElement.style.colorScheme = isDark ? "dark" : "light";
+  }, []);
+
+  useEffect(() => {
+    applyDomTheme(dark);
+    syncNativeShellTheme(themeMode, dark);
+  }, [applyDomTheme, dark, syncNativeShellTheme, themeMode]);
+
+  const runThemeWaveTransition = useCallback(
+    (nextMode: ThemeMode, nextDark: boolean, nextSysDark: boolean, originEl?: HTMLElement | null) => {
+      const anchor = originEl ?? themeBtnRef.current;
+      const rect = anchor?.getBoundingClientRect();
+      const cx = rect ? Math.round(rect.left + rect.width / 2) : 32;
+      const cy = rect ? Math.round(rect.top + rect.height / 2) : window.innerHeight - 24;
+      const endRadius = Math.ceil(
+        Math.hypot(
+          Math.max(cx, window.innerWidth - cx),
+          Math.max(cy, window.innerHeight - cy)
+        )
+      );
+
+      const prefersReduced =
+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+      const isHidden = document.visibilityState === "hidden";
+      const docWithVT = document as Document & {
+        startViewTransition?: (cb: () => void) => {
+          ready: Promise<void>;
+          finished: Promise<void>;
+        };
+      };
+
+      if (prefersReduced || isHidden || typeof docWithVT.startViewTransition !== "function") {
+        setSystemPrefersDark(nextSysDark);
+        setThemeMode(nextMode);
+        applyDomTheme(nextDark);
+        syncNativeShellTheme(nextMode, nextDark);
+        return;
+      }
+
+      document.documentElement.setAttribute("data-theme-wave", "1");
+      let vt: { ready: Promise<void>; finished: Promise<void> };
+      try {
+        vt = docWithVT.startViewTransition(() => {
+          flushSync(() => {
+            setSystemPrefersDark(nextSysDark);
+            setThemeMode(nextMode);
+          });
+          applyDomTheme(nextDark);
+        });
+      } catch {
+        document.documentElement.removeAttribute("data-theme-wave");
+        setSystemPrefersDark(nextSysDark);
+        setThemeMode(nextMode);
+        applyDomTheme(nextDark);
+        syncNativeShellTheme(nextMode, nextDark);
+        return;
+      }
+
+      vt.ready
+        .then(() => {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                `circle(0px at ${cx}px ${cy}px)`,
+                `circle(${endRadius}px at ${cx}px ${cy}px)`,
+              ],
+            },
+            {
+              duration: 460,
+              easing: "cubic-bezier(0.22, 1, 0.36, 1)",
+              fill: "forwards",
+              pseudoElement: "::view-transition-new(root)",
+            }
+          );
+        })
+        .catch(() => {
+          // Ignore aborted view transition when toggled rapidly
+        });
+
+      vt.finished.finally(() => {
+        document.documentElement.removeAttribute("data-theme-wave");
+        syncNativeShellTheme(nextMode, nextDark);
+      });
+    },
+    [applyDomTheme, syncNativeShellTheme]
+  );
+
+  const selectThemeMode = useCallback(
+    (nextMode: ThemeMode, originEl?: HTMLElement | null) => {
+      if (themeMenuOpen) {
+        flushSync(() => {
+          setThemeMenuOpen(false);
+        });
+      }
+      localStorage.setItem("xyhomeip_theme", nextMode);
+      const curSysDark =
+        window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+      const nextDark =
+        nextMode === "dark" ? true : nextMode === "light" ? false : curSysDark;
+
+      if (nextDark === darkRef.current) {
+        setSystemPrefersDark(curSysDark);
+        setThemeMode(nextMode);
+        syncNativeShellTheme(nextMode, nextDark);
+        return;
+      }
+
+      runThemeWaveTransition(nextMode, nextDark, curSysDark, originEl);
+    },
+    [runThemeWaveTransition, syncNativeShellTheme, themeMenuOpen]
+  );
+
+  useEffect(() => {
+    const mq = window.matchMedia?.("(prefers-color-scheme: dark)");
+    if (!mq) return;
+    const syncFromOS = (animate: boolean) => {
+      const nextSysDark = mq.matches;
+      if (themeModeRef.current === "system" && nextSysDark !== darkRef.current) {
+        if (animate && document.visibilityState === "visible") {
+          runThemeWaveTransition("system", nextSysDark, nextSysDark, themeBtnRef.current);
+        } else {
+          setSystemPrefersDark(nextSysDark);
+          applyDomTheme(nextSysDark);
+          syncNativeShellTheme("system", nextSysDark);
+        }
+      } else {
+        setSystemPrefersDark(nextSysDark);
+      }
+    };
+    const onChange = () => syncFromOS(true);
+    const onWake = () => syncFromOS(false);
+    mq.addEventListener("change", onChange);
+    document.addEventListener("visibilitychange", onWake);
+    window.addEventListener("focus", onWake);
+    return () => {
+      mq.removeEventListener("change", onChange);
+      document.removeEventListener("visibilitychange", onWake);
+      window.removeEventListener("focus", onWake);
+    };
+  }, [applyDomTheme, runThemeWaveTransition, syncNativeShellTheme]);
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (
+        themeMenuWrapRef.current &&
+        e.target instanceof Node &&
+        !themeMenuWrapRef.current.contains(e.target)
+      ) {
+        setThemeMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setThemeMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [themeMenuOpen]);
 
   useEffect(() => {
     window.__onWinMaximized = (m: boolean) => {
@@ -786,14 +976,6 @@ export default function App() {
     }
     window.open(url, "_blank", "noopener,noreferrer");
   }, []);
-
-  const toggleTheme = () => {
-    setDark((prev) => {
-      const next = !prev;
-      localStorage.setItem("xyhomeip_theme", next ? "dark" : "light");
-      return next;
-    });
-  };
 
   const [activeNav, setActiveNav] = useState<NavSection>("clash");
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -3847,14 +4029,74 @@ export default function App() {
                     ? "启用管理员"
                     : "开启授权"}
             </Button>
-            <Button
-              size="icon"
-              variant="outline"
-              onClick={toggleTheme}
-              data-tip={dark ? "浅色主题" : "深色主题"}
-            >
-              {dark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </Button>
+            <div ref={themeMenuWrapRef} className="relative shrink-0">
+              {themeMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="界面主题"
+                  data-no-tip="true"
+                  className="absolute bottom-full right-0 z-50 mb-1.5 w-32 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg dark:border-zinc-700/80"
+                >
+                  {(
+                    [
+                      { value: "light", label: "浅色", Icon: Sun },
+                      { value: "dark", label: "深色", Icon: Moon },
+                      { value: "system", label: "跟随系统", Icon: Monitor },
+                    ] as const
+                  ).map((opt) => {
+                    const active = themeMode === opt.value;
+                    const Icon = opt.Icon;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={active}
+                        onClick={() => selectThemeMode(opt.value, themeBtnRef.current)}
+                        className={`flex w-full items-center justify-between rounded-md px-2 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
+                          active
+                            ? "bg-accent font-medium text-accent-foreground"
+                            : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Icon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{opt.label}</span>
+                        </span>
+                        {active && <Check className="h-3 w-3 shrink-0 text-foreground" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <Button
+                ref={themeBtnRef}
+                type="button"
+                size="icon"
+                variant="outline"
+                aria-label="界面主题"
+                aria-haspopup="menu"
+                aria-expanded={themeMenuOpen}
+                onClick={() => setThemeMenuOpen((prev) => !prev)}
+                data-tip={
+                  themeMenuOpen
+                    ? undefined
+                    : themeMode === "light"
+                      ? "界面主题：浅色"
+                      : themeMode === "dark"
+                        ? "界面主题：深色"
+                        : "界面主题：跟随系统"
+                }
+              >
+                {themeMode === "light" ? (
+                  <Sun className="h-3.5 w-3.5" />
+                ) : themeMode === "dark" ? (
+                  <Moon className="h-3.5 w-3.5" />
+                ) : (
+                  <Monitor className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            </div>
           </div>
         </div>
       </aside>
@@ -6763,26 +7005,31 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
                         <span className="text-muted-foreground">界面主题</span>
                         <div className="flex items-center rounded-md bg-muted p-0.5">
-                          <button
-                            type="button"
-                            onClick={() => dark && toggleTheme()}
-                            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
-                              !dark ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
-                            }`}
-                          >
-                            <Sun className="h-3 w-3" />
-                            浅色
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => !dark && toggleTheme()}
-                            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
-                              dark ? "bg-background text-foreground shadow-sm" : "text-muted-foreground"
-                            }`}
-                          >
-                            <Moon className="h-3 w-3" />
-                            深色
-                          </button>
+                          {(
+                            [
+                              { value: "light", label: "浅色", Icon: Sun },
+                              { value: "dark", label: "深色", Icon: Moon },
+                              { value: "system", label: "跟随系统", Icon: Monitor },
+                            ] as const
+                          ).map((opt) => {
+                            const active = themeMode === opt.value;
+                            const Icon = opt.Icon;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={(e) => selectThemeMode(opt.value, e.currentTarget)}
+                                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] font-medium cursor-pointer ${
+                                  active
+                                    ? "bg-background text-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                <Icon className="h-3 w-3" />
+                                {opt.label}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
 
