@@ -40,6 +40,7 @@ GOOS=darwin \
 
 echo "[4/5] Compiling native macOS Menubar UI (XyHomeIP, darwin/arm64)..."
 clang -arch arm64 -O2 -fobjc-arc "$MIN_MACOS_FLAG" -Werror=unguarded-availability-new \
+  -ffile-prefix-map="$ROOT_DIR=." \
   -framework Cocoa -framework WebKit \
   "$ROOT_DIR/macos-ui/XyHomeIPApp.m" \
   -o "$MACOS_DIR/XyHomeIP"
@@ -106,6 +107,7 @@ else
   echo "Warning: sing-box binary not found on build host; please place sing-box in $MACOS_DIR/sing-box" >&2
 fi
 
+xattr -cr "$DIST_APP" 2>/dev/null || true
 codesign --force --sign - "$MACOS_DIR/xyhomeipd"
 if [[ -f "$MACOS_DIR/traffic-box" ]]; then
   codesign --force --sign - "$MACOS_DIR/traffic-box"

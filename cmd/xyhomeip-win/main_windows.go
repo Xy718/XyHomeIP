@@ -26,7 +26,7 @@ import (
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.3"
+var appVersion = "1.0.4"
 
 const (
 	wmDestroy        = 0x0002
@@ -471,8 +471,8 @@ func pingDaemon(listenAddr string) (ok bool, priv bool) {
 }
 
 // shutdownLegacyPortDaemonIfOwned asks an older XyHomeIP v1.0.0/v1.0.1 daemon still bound to
-// 127.0.0.1:21899 to shut down cleanly using XyHomeIP's own API token. Any third-party service
-// (such as MyHomeIP) rejects X-XyHomeIP-Token with 401 and remains completely untouched.
+// 127.0.0.1:21899 to shut down cleanly using XyHomeIP's own API token. Any other local service
+// rejects X-XyHomeIP-Token with 401 and remains completely untouched.
 func shutdownLegacyPortDaemonIfOwned(tok string) {
 	if strings.TrimSpace(tok) == "" {
 		return

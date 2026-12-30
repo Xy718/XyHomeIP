@@ -1,50 +1,84 @@
 #import <Cocoa/Cocoa.h>
 #include <math.h>
 
-// Map 64x64 SVG design coordinates (card at [4..60] x [4..60], top-left origin)
-// into Cocoa cardRect coordinates (bottom-left origin).
-static inline CGPoint MapCardPt(NSRect cardRect, CGFloat vx, CGFloat vy) {
-    CGFloat nx = (vx - 4.0) / 56.0;
-    CGFloat ny = (vy - 4.0) / 56.0;
-    return CGPointMake(NSMinX(cardRect) + nx * cardRect.size.width,
-                       NSMaxY(cardRect) - ny * cardRect.size.height);
+// Build Apple's G2 continuous-curvature squircle (3-cubic-Bezier corner profile)
+// in standard Cocoa coordinates (bottom-left origin).
+static CGPathRef CreateAppleSquirclePath(CGRect rect, CGFloat nominalRadius) {
+    CGFloat x0 = CGRectGetMinX(rect);
+    CGFloat y0 = CGRectGetMinY(rect);
+    CGFloat x1 = CGRectGetMaxX(rect);
+    CGFloat y1 = CGRectGetMaxY(rect);
+    CGFloat maxHalf = 0.5 * MIN(rect.size.width, rect.size.height);
+
+    CGFloat r = nominalRadius;
+    const CGFloat kP = 1.52866483;
+    if (r * kP > maxHalf) {
+        r = maxHalf / kP;
+    }
+
+    const CGFloat p   = 1.52866483 * r;
+    const CGFloat c1  = 1.08849296 * r;
+    const CGFloat c2  = 0.86840694 * r;
+    const CGFloat p1x = 0.07491139 * r;
+    const CGFloat p1y = 0.63149379 * r;
+    const CGFloat a1  = 0.16905956 * r;
+    const CGFloat a2  = 0.37282383 * r;
+
+    CGMutablePathRef path = CGPathCreateMutable();
+
+    // Start on left straight edge near top-left corner (x0, y1), moving clockwise
+    CGPathMoveToPoint(path, NULL, x0, y1 - p);
+
+    // Top-left corner around (x0, y1) -> (x0 + p, y1)
+    CGPathAddCurveToPoint(path, NULL, x0,       y1 - c1,  x0,       y1 - c2,  x0 + p1x, y1 - p1y);
+    CGPathAddCurveToPoint(path, NULL, x0 + a1,  y1 - a2,  x0 + a2,  y1 - a1,  x0 + p1y, y1 - p1x);
+    CGPathAddCurveToPoint(path, NULL, x0 + c2,  y1,       x0 + c1,  y1,       x0 + p,   y1);
+
+    // Top straight edge -> top-right corner around (x1, y1) -> (x1, y1 - p)
+    CGPathAddLineToPoint(path, NULL, x1 - p, y1);
+    CGPathAddCurveToPoint(path, NULL, x1 - c1,  y1,       x1 - c2,  y1,       x1 - p1y, y1 - p1x);
+    CGPathAddCurveToPoint(path, NULL, x1 - a2,  y1 - a1,  x1 - a1,  y1 - a2,  x1 - p1x, y1 - p1y);
+    CGPathAddCurveToPoint(path, NULL, x1,       y1 - c2,  x1,       y1 - c1,  x1,       y1 - p);
+
+    // Right straight edge -> bottom-right corner around (x1, y0) -> (x1 - p, y0)
+    CGPathAddLineToPoint(path, NULL, x1, y0 + p);
+    CGPathAddCurveToPoint(path, NULL, x1,       y0 + c1,  x1,       y0 + c2,  x1 - p1x, y0 + p1y);
+    CGPathAddCurveToPoint(path, NULL, x1 - a1,  y0 + a2,  x1 - a2,  y0 + a1,  x1 - p1y, y0 + p1x);
+    CGPathAddCurveToPoint(path, NULL, x1 - c2,  y0,       x1 - c1,  y0,       x1 - p,   y0);
+
+    // Bottom straight edge -> bottom-left corner around (x0, y0) -> (x0, y0 + p)
+    CGPathAddLineToPoint(path, NULL, x0 + p, y0);
+    CGPathAddCurveToPoint(path, NULL, x0 + c1,  y0,       x0 + c2,  y0,       x0 + p1y, y0 + p1x);
+    CGPathAddCurveToPoint(path, NULL, x0 + a2,  y0 + a1,  x0 + a1,  y0 + a2,  x0 + p1x, y0 + p1y);
+    CGPathAddCurveToPoint(path, NULL, x0,       y0 + c2,  x0,       y0 + c1,  x0,       y0 + p);
+
+    CGPathCloseSubpath(path);
+    return path;
 }
 
-static NSImage *RenderIcon(int pixelSize, BOOL compactMargin) {
-    CGFloat s = (CGFloat)pixelSize;
-    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
-        initWithBitmapDataPlanes:NULL
-                      pixelsWide:pixelSize
-                      pixelsHigh:pixelSize
-                   bitsPerSample:8
-                 samplesPerPixel:4
-                        hasAlpha:YES
-                        isPlanar:NO
-                  colorSpaceName:NSDeviceRGBColorSpace
-                     bytesPerRow:0
-                    bitsPerPixel:0];
-    rep.size = NSMakeSize(s, s);
+// Map 64x64 SVG design coordinates (card at [4..60] x [4..60], top-left origin)
+// into Cocoa cardRect coordinates (bottom-left origin).
+static inline CGPoint MapCardPt(CGRect cardRect, CGFloat vx, CGFloat vy) {
+    CGFloat nx = (vx - 4.0) / 56.0;
+    CGFloat ny = (vy - 4.0) / 56.0;
+    return CGPointMake(CGRectGetMinX(cardRect) + nx * cardRect.size.width,
+                       CGRectGetMaxY(cardRect) - ny * cardRect.size.height);
+}
 
-    [NSGraphicsContext saveGraphicsState];
-    NSGraphicsContext *nsCtx = [NSGraphicsContext graphicsContextWithBitmapImageRep:rep];
-    [NSGraphicsContext setCurrentContext:nsCtx];
-    CGContextRef ctx = [nsCtx CGContext];
-    CGContextSetAllowsAntialiasing(ctx, true);
-    CGContextSetShouldAntialias(ctx, true);
+// Render solid card artwork (overscanned background + C6 mark) clipped via alpha mask
+// at supersampled resolution `ssPx` for razor-sharp, halo-free edges.
+static CGImageRef CreateCardArtworkImage(int ssPx, CGRect cardRect, CGPathRef squirclePath, CGColorSpaceRef cs) {
+    CGContextRef cardCtx = CGBitmapContextCreate(NULL, ssPx, ssPx, 8, ssPx * 4, cs,
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetAllowsAntialiasing(cardCtx, true);
+    CGContextSetShouldAntialias(cardCtx, true);
 
-    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-
-    // Apple HIG squircle margin for macOS .icns (100/1024); fuller margin for Windows .ico
-    CGFloat inset = s * (compactMargin ? 0.0625 : 0.09765625);
-    NSRect cardRect = NSMakeRect(inset, inset, s - inset * 2.0, s - inset * 2.0);
-    CGFloat radius = cardRect.size.width * 0.238;
     CGFloat unit = cardRect.size.width / 56.0;
+    CGRect overscanRect = CGRectInset(cardRect, -MAX(4.0, unit * 2.0), -MAX(4.0, unit * 2.0));
 
-    NSBezierPath *cardPath = [NSBezierPath bezierPathWithRoundedRect:cardRect xRadius:radius yRadius:radius];
-
-    // 1. Background card: Royal Indigo (#3730A3) -> Cobalt Blue (#1D4ED8) -> Ocean Sky (#0284C7)
-    CGContextSaveGState(ctx);
-    [cardPath addClip];
+    // 1. Overscanned background gradient: Royal Indigo (#3730A3) -> Cobalt (#1D4ED8) -> Ocean Sky (#0284C7)
+    CGContextSaveGState(cardCtx);
+    CGContextClipToRect(cardCtx, overscanRect);
 
     CGFloat bgComps[] = {
         0x37 / 255.0, 0x30 / 255.0, 0xA3 / 255.0, 1.0,
@@ -53,55 +87,40 @@ static NSImage *RenderIcon(int pixelSize, BOOL compactMargin) {
     };
     CGFloat bgLocs[] = {0.0, 0.50, 1.0};
     CGGradientRef bgGrad = CGGradientCreateWithColorComponents(cs, bgComps, bgLocs, 3);
-    CGPoint bgStart = CGPointMake(NSMinX(cardRect) + cardRect.size.width * 0.10,
-                                  NSMaxY(cardRect) - cardRect.size.height * 0.05);
-    CGPoint bgEnd = CGPointMake(NSMinX(cardRect) + cardRect.size.width * 0.90,
-                                NSMaxY(cardRect) - cardRect.size.height * 0.95);
-    CGContextDrawLinearGradient(ctx, bgGrad, bgStart, bgEnd,
+    CGPoint bgStart = CGPointMake(CGRectGetMinX(cardRect) + cardRect.size.width * 0.10,
+                                  CGRectGetMaxY(cardRect) - cardRect.size.height * 0.05);
+    CGPoint bgEnd = CGPointMake(CGRectGetMinX(cardRect) + cardRect.size.width * 0.90,
+                                CGRectGetMaxY(cardRect) - cardRect.size.height * 0.95);
+    CGContextDrawLinearGradient(cardCtx, bgGrad, bgStart, bgEnd,
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(bgGrad);
 
-    // Subtle top-left violet-sky ambient sheen & bottom-right cyan glow for tactile depth
+    // Soft interior ambient glows (strictly hue-matched, zero chalky edge border)
     CGFloat topGlowComps[] = {
-        0x81 / 255.0, 0x8C / 255.0, 0xF8 / 255.0, 0.24,
-        0x81 / 255.0, 0x8C / 255.0, 0xF8 / 255.0, 0.0,
+        0x63 / 255.0, 0x66 / 255.0, 0xF1 / 255.0, 0.22,
+        0x63 / 255.0, 0x66 / 255.0, 0xF1 / 255.0, 0.0,
     };
     CGFloat glowLocs[] = {0.0, 1.0};
     CGGradientRef topGlow = CGGradientCreateWithColorComponents(cs, topGlowComps, glowLocs, 2);
-    CGPoint topGlowCenter = CGPointMake(NSMinX(cardRect) + cardRect.size.width * 0.22,
-                                        NSMaxY(cardRect) - cardRect.size.height * 0.16);
-    CGContextDrawRadialGradient(ctx, topGlow, topGlowCenter, 0.0,
-                                topGlowCenter, cardRect.size.width * 0.68, 0);
+    CGPoint topGlowCenter = CGPointMake(CGRectGetMinX(cardRect) + cardRect.size.width * 0.24,
+                                        CGRectGetMaxY(cardRect) - cardRect.size.height * 0.18);
+    CGContextDrawRadialGradient(cardCtx, topGlow, topGlowCenter, 0.0,
+                                topGlowCenter, cardRect.size.width * 0.62, 0);
     CGGradientRelease(topGlow);
 
     CGFloat botGlowComps[] = {
-        0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 0.22,
+        0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 0.20,
         0x38 / 255.0, 0xBD / 255.0, 0xF8 / 255.0, 0.0,
     };
     CGGradientRef botGlow = CGGradientCreateWithColorComponents(cs, botGlowComps, glowLocs, 2);
-    CGPoint botGlowCenter = CGPointMake(NSMinX(cardRect) + cardRect.size.width * 0.84,
-                                        NSMinY(cardRect) + cardRect.size.height * 0.16);
-    CGContextDrawRadialGradient(ctx, botGlow, botGlowCenter, 0.0,
-                                botGlowCenter, cardRect.size.width * 0.65, 0);
+    CGPoint botGlowCenter = CGPointMake(CGRectGetMinX(cardRect) + cardRect.size.width * 0.82,
+                                        CGRectGetMinY(cardRect) + cardRect.size.height * 0.18);
+    CGContextDrawRadialGradient(cardCtx, botGlow, botGlowCenter, 0.0,
+                                botGlowCenter, cardRect.size.width * 0.60, 0);
     CGGradientRelease(botGlow);
+    CGContextRestoreGState(cardCtx);
 
-    // 2. Flush inner glass specular rim (clipped cleanly to card silhouette)
-    if (pixelSize >= 24) {
-        CGFloat rimWidth = MAX(0.8, unit * 1.15);
-        NSRect rimRect = NSInsetRect(cardRect, rimWidth * 0.5, rimWidth * 0.5);
-        CGFloat rimRadius = MAX(1.0, radius - rimWidth * 0.5);
-        NSBezierPath *rimPath = [NSBezierPath bezierPathWithRoundedRect:rimRect xRadius:rimRadius yRadius:rimRadius];
-        rimPath.lineWidth = rimWidth;
-        CGFloat rimColor[] = {1.0, 1.0, 1.0, 0.24};
-        CGColorRef rimCG = CGColorCreate(cs, rimColor);
-        [[NSColor colorWithCGColor:rimCG] setStroke];
-        [rimPath stroke];
-        CGColorRelease(rimCG);
-    }
-
-    CGContextRestoreGState(ctx);
-
-    // 3. C6 Outer Portal Arch Ribbon (#FFFFFF -> #BAE6FD vertical gradient stroke)
+    // 2. C6 Outer Portal Arch Ribbon (#FFFFFF -> #BAE6FD vertical gradient stroke)
     CGPoint p0 = MapCardPt(cardRect, 19.5, 45.2);
     CGPoint p1 = MapCardPt(cardRect, 19.5, 30.4);
     CGPoint p2 = MapCardPt(cardRect, 32.0, 18.6);
@@ -115,34 +134,30 @@ static NSImage *RenderIcon(int pixelSize, BOOL compactMargin) {
     CGPathAddArcToPoint(archPath, NULL, p3.x, p3.y, p4.x, p4.y, 5.6 * unit);
     CGPathAddLineToPoint(archPath, NULL, p4.x, p4.y);
 
-    CGFloat archWidth = MAX(1.45, 5.4 * unit);
+    CGFloat archWidth = MAX(5.4 * unit, 5.5);
 
-    // Soft drop shadow beneath foreground symbols on medium/large sizes
-    if (pixelSize >= 32) {
-        CGContextSaveGState(ctx);
-        CGFloat shCol[] = {0x07 / 255.0, 0x0D / 255.0, 0x26 / 255.0, 0.26};
+    if (ssPx >= 128) {
+        CGContextSaveGState(cardCtx);
+        CGFloat shCol[] = {0x07 / 255.0, 0x0D / 255.0, 0x26 / 255.0, 0.25};
         CGColorRef shCG = CGColorCreate(cs, shCol);
-        CGContextSetShadowWithColor(ctx, CGSizeMake(0.0, -MAX(0.8, 1.4 * unit)), MAX(1.2, 2.6 * unit), shCG);
+        CGContextSetShadowWithColor(cardCtx, CGSizeMake(0.0, -1.4 * unit), 2.6 * unit, shCG);
         CGColorRelease(shCG);
-        CGContextAddPath(ctx, archPath);
-        CGContextSetLineWidth(ctx, archWidth);
-        CGContextSetLineCap(ctx, kCGLineCapRound);
-        CGContextSetLineJoin(ctx, kCGLineJoinRound);
-        CGFloat dummyStroke[] = {1.0, 1.0, 1.0, 1.0};
-        CGColorRef dummyCG = CGColorCreate(cs, dummyStroke);
-        CGContextSetStrokeColorWithColor(ctx, dummyCG);
-        CGColorRelease(dummyCG);
-        CGContextStrokePath(ctx);
-        CGContextRestoreGState(ctx);
+        CGContextAddPath(cardCtx, archPath);
+        CGContextSetLineWidth(cardCtx, archWidth);
+        CGContextSetLineCap(cardCtx, kCGLineCapRound);
+        CGContextSetLineJoin(cardCtx, kCGLineJoinRound);
+        CGContextSetRGBStrokeColor(cardCtx, 1.0, 1.0, 1.0, 1.0);
+        CGContextStrokePath(cardCtx);
+        CGContextRestoreGState(cardCtx);
     }
 
-    CGContextSaveGState(ctx);
-    CGContextAddPath(ctx, archPath);
-    CGContextSetLineWidth(ctx, archWidth);
-    CGContextSetLineCap(ctx, kCGLineCapRound);
-    CGContextSetLineJoin(ctx, kCGLineJoinRound);
-    CGContextReplacePathWithStrokedPath(ctx);
-    CGContextClip(ctx);
+    CGContextSaveGState(cardCtx);
+    CGContextAddPath(cardCtx, archPath);
+    CGContextSetLineWidth(cardCtx, archWidth);
+    CGContextSetLineCap(cardCtx, kCGLineCapRound);
+    CGContextSetLineJoin(cardCtx, kCGLineJoinRound);
+    CGContextReplacePathWithStrokedPath(cardCtx);
+    CGContextClip(cardCtx);
 
     CGFloat archComps[] = {
         1.0, 1.0, 1.0, 1.0,
@@ -152,54 +167,131 @@ static NSImage *RenderIcon(int pixelSize, BOOL compactMargin) {
     CGGradientRef archGrad = CGGradientCreateWithColorComponents(cs, archComps, archLocs, 2);
     CGPoint archTop = MapCardPt(cardRect, 32.0, 16.5);
     CGPoint archBot = MapCardPt(cardRect, 32.0, 48.0);
-    CGContextDrawLinearGradient(ctx, archGrad, archTop, archBot,
+    CGContextDrawLinearGradient(cardCtx, archGrad, archTop, archBot,
                                 kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
     CGGradientRelease(archGrad);
-    CGContextRestoreGState(ctx);
+    CGContextRestoreGState(cardCtx);
     CGPathRelease(archPath);
 
-    // 4. Inner Upward Split-Tunnel Chevron (#7DD3FC)
+    // 3. Inner Upward Split-Tunnel Chevron (#7DD3FC)
     CGPoint c0 = MapCardPt(cardRect, 26.2, 38.2);
     CGPoint c1 = MapCardPt(cardRect, 32.0, 32.2);
     CGPoint c2 = MapCardPt(cardRect, 37.8, 38.2);
 
-    CGContextSaveGState(ctx);
-    CGContextBeginPath(ctx);
-    CGContextMoveToPoint(ctx, c0.x, c0.y);
-    CGContextAddLineToPoint(ctx, c1.x, c1.y);
-    CGContextAddLineToPoint(ctx, c2.x, c2.y);
-    CGContextSetLineWidth(ctx, MAX(1.2, 4.4 * unit));
-    CGContextSetLineCap(ctx, kCGLineCapRound);
-    CGContextSetLineJoin(ctx, kCGLineJoinRound);
-    CGFloat chevCol[] = {0x7D / 255.0, 0xD3 / 255.0, 0xFC / 255.0, 1.0};
-    CGColorRef chevCG = CGColorCreate(cs, chevCol);
-    CGContextSetStrokeColorWithColor(ctx, chevCG);
-    CGColorRelease(chevCG);
-    CGContextStrokePath(ctx);
-    CGContextRestoreGState(ctx);
+    CGContextSaveGState(cardCtx);
+    CGContextBeginPath(cardCtx);
+    CGContextMoveToPoint(cardCtx, c0.x, c0.y);
+    CGContextAddLineToPoint(cardCtx, c1.x, c1.y);
+    CGContextAddLineToPoint(cardCtx, c2.x, c2.y);
+    CGContextSetLineWidth(cardCtx, MAX(4.4 * unit, 4.6));
+    CGContextSetLineCap(cardCtx, kCGLineCapRound);
+    CGContextSetLineJoin(cardCtx, kCGLineJoinRound);
+    CGContextSetRGBStrokeColor(cardCtx, 0x7D / 255.0, 0xD3 / 255.0, 0xFC / 255.0, 1.0);
+    CGContextStrokePath(cardCtx);
+    CGContextRestoreGState(cardCtx);
 
-    // 5. Luminous Residential Core Beacon (#FFFFFF)
+    // 4. Luminous Residential Core Beacon (#FFFFFF)
     CGPoint dotPt = MapCardPt(cardRect, 32.0, 44.8);
-    CGFloat dotR = MAX(0.95, 2.8 * unit);
-    CGContextSaveGState(ctx);
-    CGFloat dotCol[] = {1.0, 1.0, 1.0, 1.0};
-    CGColorRef dotCG = CGColorCreate(cs, dotCol);
-    CGContextSetFillColorWithColor(ctx, dotCG);
-    CGColorRelease(dotCG);
-    CGContextFillEllipseInRect(ctx, CGRectMake(dotPt.x - dotR, dotPt.y - dotR, dotR * 2.0, dotR * 2.0));
-    CGContextRestoreGState(ctx);
+    CGFloat dotR = MAX(2.8 * unit, 3.6);
+    CGContextSaveGState(cardCtx);
+    CGContextSetRGBFillColor(cardCtx, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillEllipseInRect(cardCtx, CGRectMake(dotPt.x - dotR, dotPt.y - dotR, dotR * 2.0, dotR * 2.0));
+    CGContextRestoreGState(cardCtx);
 
-    CGColorSpaceRelease(cs);
-    [NSGraphicsContext restoreGraphicsState];
+    // 5. Cut exact Apple G2 continuous-curvature squircle silhouette via DestinationIn alpha mask
+    CGContextRef maskCtx = CGBitmapContextCreate(NULL, ssPx, ssPx, 8, ssPx * 4, cs,
+                                                 (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetAllowsAntialiasing(maskCtx, true);
+    CGContextSetShouldAntialias(maskCtx, true);
+    CGContextAddPath(maskCtx, squirclePath);
+    CGContextSetRGBFillColor(maskCtx, 1.0, 1.0, 1.0, 1.0);
+    CGContextFillPath(maskCtx);
+    CGImageRef maskImg = CGBitmapContextCreateImage(maskCtx);
+    CGContextRelease(maskCtx);
 
-    NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(s, s)];
-    [img addRepresentation:rep];
-    return img;
+    CGContextSaveGState(cardCtx);
+    CGContextSetBlendMode(cardCtx, kCGBlendModeDestinationIn);
+    CGContextDrawImage(cardCtx, CGRectMake(0, 0, ssPx, ssPx), maskImg);
+    CGContextRestoreGState(cardCtx);
+    CGImageRelease(maskImg);
+
+    CGImageRef result = CGBitmapContextCreateImage(cardCtx);
+    CGContextRelease(cardCtx);
+    return result;
 }
 
-static void WritePNG(int px, BOOL compactMargin, NSString *outPath) {
-    NSImage *img = RenderIcon(px, compactMargin);
-    NSBitmapImageRep *rep = (NSBitmapImageRep *)[[img representations] firstObject];
+static void WritePNG(int pixelSize, BOOL compactMargin, NSString *outPath) {
+    // 4x supersampling (2x for 1024px -> 2048px) eliminates subpixel stair-stepping
+    int ss = (pixelSize >= 1024) ? 2 : 4;
+    int ssPx = pixelSize * ss;
+
+    // Snap straight edges to exact 1x integer pixel grid across all sizes (16..1024)
+    CGFloat rawInset = (CGFloat)pixelSize * (compactMargin ? 0.0625 : 0.09765625);
+    CGFloat inset1x = MAX(1.0, round(rawInset));
+    CGFloat cardSize1x = (CGFloat)pixelSize - inset1x * 2.0;
+
+    CGRect cardRectSS = CGRectMake(inset1x * ss, inset1x * ss, cardSize1x * ss, cardSize1x * ss);
+    CGFloat nominalRadiusSS = cardRectSS.size.width * 0.225;
+
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGPathRef squircleSS = CreateAppleSquirclePath(cardRectSS, nominalRadiusSS);
+
+    // Master supersampled canvas (holds Apple HIG subtle exterior drop shadow + clean card)
+    CGContextRef masterSS = CGBitmapContextCreate(NULL, ssPx, ssPx, 8, ssPx * 4, cs,
+                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextSetAllowsAntialiasing(masterSS, true);
+    CGContextSetShouldAntialias(masterSS, true);
+
+    // Pure clean canvas: no white rim border and no baked dark halo (macOS Dock/Finder
+    // renders system drop shadows dynamically from the clean alpha silhouette).
+    CGImageRef cardImgSS = CreateCardArtworkImage(ssPx, cardRectSS, squircleSS, cs);
+    CGContextDrawImage(masterSS, CGRectMake(0, 0, ssPx, ssPx), cardImgSS);
+    CGImageRelease(cardImgSS);
+    CGPathRelease(squircleSS);
+
+    // Exact ss x ss box-area downsample (zero bicubic ringing, 100% crisp integer straight edges)
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL
+                      pixelsWide:pixelSize
+                      pixelsHigh:pixelSize
+                   bitsPerSample:8
+                 samplesPerPixel:4
+                        hasAlpha:YES
+                        isPlanar:NO
+                  colorSpaceName:NSDeviceRGBColorSpace
+                    bitmapFormat:0
+                     bytesPerRow:pixelSize * 4
+                    bitsPerPixel:32];
+    rep.size = NSMakeSize(pixelSize, pixelSize);
+
+    const uint8_t *srcData = (const uint8_t *)CGBitmapContextGetData(masterSS);
+    uint8_t *dstData = [rep bitmapData];
+    const int samples = ss * ss;
+    const int halfSamples = samples / 2;
+
+    for (int y = 0; y < pixelSize; y++) {
+        for (int x = 0; x < pixelSize; x++) {
+            int sumR = 0, sumG = 0, sumB = 0, sumA = 0;
+            for (int dy = 0; dy < ss; dy++) {
+                const uint8_t *row = srcData + ((y * ss + dy) * ssPx + (x * ss)) * 4;
+                for (int dx = 0; dx < ss; dx++) {
+                    sumR += row[dx * 4 + 0];
+                    sumG += row[dx * 4 + 1];
+                    sumB += row[dx * 4 + 2];
+                    sumA += row[dx * 4 + 3];
+                }
+            }
+            uint8_t *dstPx = dstData + (y * pixelSize + x) * 4;
+            dstPx[0] = (uint8_t)((sumR + halfSamples) / samples);
+            dstPx[1] = (uint8_t)((sumG + halfSamples) / samples);
+            dstPx[2] = (uint8_t)((sumB + halfSamples) / samples);
+            dstPx[3] = (uint8_t)((sumA + halfSamples) / samples);
+        }
+    }
+
+    CGContextRelease(masterSS);
+    CGColorSpaceRelease(cs);
+
     NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
     [png writeToFile:outPath atomically:YES];
 }

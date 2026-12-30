@@ -3324,8 +3324,7 @@ export default function App() {
                   <stop offset="100%" stopColor="#BAE6FD" />
                 </linearGradient>
               </defs>
-              <rect width="56" height="56" rx="12" fill="url(#brandBgC6)" />
-              <rect x="0.6" y="0.6" width="54.8" height="54.8" rx="11.4" fill="none" stroke="#FFFFFF" strokeOpacity="0.24" strokeWidth="1.2" />
+              <rect width="56" height="56" rx="12.5" fill="url(#brandBgC6)" />
               <path
                 d="M15.5 41.2V28.8a5.6 5.6 0 0 1 1.8-4.1l8.7-8.2a3 3 0 0 1 4 0l8.7 8.2a5.6 5.6 0 0 1 1.8 4.1v12.4"
                 fill="none"

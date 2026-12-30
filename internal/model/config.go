@@ -567,7 +567,7 @@ func (s *Store) initToken() error {
 	return nil
 }
 
-// IsLegacyCollidingPort reports whether port falls inside the legacy 21899..21999 range shared by MyHomeIP.
+// IsLegacyCollidingPort reports whether port falls inside the legacy 21899..21999 port range.
 func IsLegacyCollidingPort(port int) bool {
 	return port >= legacyCollidingPortMin && port <= legacyCollidingPortMax
 }

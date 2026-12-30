@@ -110,7 +110,7 @@ rm -f "$PORTABLE_ZIP"
 echo "[5/6] Packaging portable archive: $(basename "$PORTABLE_ZIP")..."
 (
   cd "$STAGE_ROOT"
-  zip -9 -q -r "$PORTABLE_ZIP" XyHomeIP
+  zip -9 -q -r -X "$PORTABLE_ZIP" XyHomeIP
 )
 
 SETUP_EXE="$ROOT_DIR/dist/XyHomeIP-v${VERSION}-windows-amd64-setup.exe"
