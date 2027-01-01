@@ -32,8 +32,9 @@ const (
 )
 
 var (
-	ovpnVerMu    sync.Mutex
-	ovpnVerCache = map[string]string{}
+	ovpnVerMu       sync.Mutex
+	ovpnVerCache    = map[string]string{}
+	ovpnCipherCache = map[string]map[string]bool{}
 )
 
 // BinaryName returns the platform executable name of XyHomeIP's bundled OpenVPN engine.
@@ -146,6 +147,203 @@ func ProbeVersion(binPath string) string {
 		ovpnVerMu.Unlock()
 	}
 	return ver
+}
+
+func isLikelyCipherToken(tok string) bool {
+	if len(tok) < 4 || !strings.Contains(tok, "-") {
+		return false
+	}
+	for i := 0; i < len(tok); i++ {
+		ch := tok[i]
+		if !((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// ProbeSupportedCiphers queries `<binPath> --show-ciphers` and caches the uppercase cipher set
+// supported by the active OpenSSL default provider of this OpenVPN executable.
+func ProbeSupportedCiphers(binPath string) map[string]bool {
+	clean := strings.TrimSpace(binPath)
+	if !isValidExecutable(clean) {
+		return nil
+	}
+	st, err := os.Stat(clean)
+	if err != nil {
+		return nil
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%d", clean, st.Size(), st.ModTime().UnixNano())
+	ovpnVerMu.Lock()
+	if cached, ok := ovpnCipherCache[cacheKey]; ok {
+		cp := make(map[string]bool, len(cached))
+		for k, v := range cached {
+			cp[k] = v
+		}
+		ovpnVerMu.Unlock()
+		return cp
+	}
+	ovpnVerMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 900*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, clean, "--show-ciphers")
+	netenv.HideSubprocessWindow(cmd)
+	if runtime.GOOS == "windows" {
+		cmd.Env = append(os.Environ(), "OPENSSL_MODULES="+filepath.Dir(clean))
+	}
+	out, _ := cmd.CombinedOutput()
+	ciphers := map[string]bool{}
+	if len(out) > 0 {
+		for _, rawLine := range strings.Split(string(out), "\n") {
+			fields := strings.Fields(strings.TrimSpace(rawLine))
+			if len(fields) >= 2 && strings.HasPrefix(fields[1], "(") {
+				cand := strings.ToUpper(fields[0])
+				if isLikelyCipherToken(cand) {
+					ciphers[cand] = true
+				}
+			}
+		}
+	}
+	if len(ciphers) > 0 {
+		ovpnVerMu.Lock()
+		cp := make(map[string]bool, len(ciphers))
+		for k, v := range ciphers {
+			cp[k] = v
+		}
+		ovpnCipherCache[cacheKey] = cp
+		ovpnVerMu.Unlock()
+	}
+	return ciphers
+}
+
+func isOpenSSL3LegacyCipher(cipherName string) bool {
+	c := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(cipherName), "?"))
+	for _, pfx := range []string{"BF-", "CAST5-", "RC2-", "IDEA-", "SEED-", "DES-CBC", "DESX-"} {
+		if strings.HasPrefix(c, pfx) || c == pfx {
+			return true
+		}
+	}
+	return false
+}
+
+func hasWindowsLegacyProviderDLL(binPath string) bool {
+	clean := strings.TrimSpace(binPath)
+	if clean == "" {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(filepath.Dir(clean), "legacy.dll"))
+	return err == nil && !st.IsDir() && st.Size() > 0
+}
+
+// BuildRuntimeCipherDirectives emits OpenVPN 2.6 + OpenSSL 3 compatible cipher negotiation lines (`providers`,
+// `data-ciphers`, and `data-ciphers-fallback`), avoiding fatal startup failures on unsupported legacy ciphers
+// such as non-optional `BF-CBC` when OpenSSL 3 runs with its default provider.
+func BuildRuntimeCipherDirectives(binPath string, parsed ParsedOVPN) []string {
+	supported := ProbeSupportedCiphers(binPath)
+	winLegacy := runtime.GOOS == "windows" && hasWindowsLegacyProviderDLL(binPath)
+	return BuildRuntimeCipherDirectivesWithEnv(parsed, supported, winLegacy)
+}
+
+// BuildRuntimeCipherDirectivesWithEnv computes OpenVPN 2.6 cipher directives for a given OpenSSL provider capability set.
+func BuildRuntimeCipherDirectivesWithEnv(parsed ParsedOVPN, supported map[string]bool, hasLegacyProviderModule bool) []string {
+	checkCipher := func(name string) (ok bool, requiresLegacyModule bool) {
+		clean := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(name), "?"))
+		if clean == "" || clean == "NONE" {
+			return clean == "NONE", false
+		}
+		if len(supported) > 0 {
+			if supported[clean] {
+				return true, false
+			}
+			if hasLegacyProviderModule && isOpenSSL3LegacyCipher(clean) {
+				return true, true
+			}
+			return false, false
+		}
+		if isOpenSSL3LegacyCipher(clean) {
+			if hasLegacyProviderModule {
+				return true, true
+			}
+			return false, false
+		}
+		return true, false
+	}
+
+	wantLegacyProvider := false
+	seen := map[string]bool{}
+	var cipherItems []string
+	appendCipher := func(raw string, explicitOptional bool) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return
+		}
+		wasOpt := explicitOptional || strings.HasPrefix(trimmed, "?")
+		bare := strings.ToUpper(strings.TrimPrefix(trimmed, "?"))
+		if bare == "" || seen[bare] {
+			return
+		}
+		ok, needLegacy := checkCipher(bare)
+		if needLegacy {
+			wantLegacyProvider = true
+		}
+		seen[bare] = true
+		if wasOpt || !ok {
+			cipherItems = append(cipherItems, "?"+bare)
+		} else {
+			cipherItems = append(cipherItems, bare)
+		}
+	}
+
+	if parsed.HasDataCiphers && strings.TrimSpace(parsed.DataCiphers) != "" {
+		for _, part := range strings.Split(parsed.DataCiphers, ":") {
+			appendCipher(part, false)
+		}
+	} else {
+		for _, def := range []string{
+			"AES-256-GCM",
+			"AES-128-GCM",
+			"?CHACHA20-POLY1305",
+			"AES-256-CBC",
+			"AES-192-CBC",
+			"AES-128-CBC",
+		} {
+			appendCipher(def, strings.HasPrefix(def, "?"))
+		}
+		if parsed.Cipher != "" {
+			appendCipher(parsed.Cipher, false)
+		}
+	}
+
+	fallback := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(parsed.DataCiphersFallback), "?"))
+	if fallback == "" {
+		fallback = strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(parsed.Cipher), "?"))
+	}
+	emitFallback := false
+	if fallback != "" {
+		fbOK, fbNeedLegacy := checkCipher(fallback)
+		if fbOK {
+			if fbNeedLegacy {
+				wantLegacyProvider = true
+			}
+			appendCipher(fallback, false)
+			emitFallback = true
+		} else {
+			appendCipher(fallback, true)
+		}
+	}
+
+	var directives []string
+	if wantLegacyProvider && !parsed.HasProviders {
+		directives = append(directives, "providers legacy default")
+	}
+	if len(cipherItems) > 0 {
+		directives = append(directives, "data-ciphers "+strings.Join(cipherItems, ":"))
+	}
+	if emitFallback {
+		directives = append(directives, "data-ciphers-fallback "+fallback)
+	}
+	return directives
 }
 
 type Manager struct {
@@ -864,7 +1062,8 @@ func (m *Manager) applyOpenVPNLocked(prof model.OpenVPNProfile) error {
 		return nil
 	}
 
-	specHash := computeSpecHash(binPath, prof, parsed.SanitizedContent)
+	specPayload := parsed.SanitizedContent + "\x00" + parsed.DataCiphers + "\x00" + parsed.DataCiphersFallback
+	specHash := computeSpecHash(binPath, prof, specPayload)
 	if m.proc != nil && m.lastSpecHash == specHash {
 		m.stateMu.RLock()
 		curState := m.status.State
@@ -907,15 +1106,8 @@ func (m *Manager) applyOpenVPNLocked(prof model.OpenVPNProfile) error {
 		runtimeCfg.WriteByte('\n')
 	}
 
-	if !parsed.HasDataCiphers {
-		ciphers := "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-192-CBC:AES-128-CBC:BF-CBC"
-		if parsed.Cipher != "" && !strings.Contains(":"+ciphers+":", ":"+parsed.Cipher+":") {
-			ciphers += ":" + parsed.Cipher
-		}
-		runtimeCfg.WriteString("data-ciphers " + ciphers + "\n")
-		if parsed.Cipher != "" {
-			runtimeCfg.WriteString("data-ciphers-fallback " + parsed.Cipher + "\n")
-		}
+	for _, cd := range BuildRuntimeCipherDirectives(binPath, parsed) {
+		runtimeCfg.WriteString(cd + "\n")
 	}
 
 	runtimeCfg.WriteString("pull-filter ignore \"ifconfig-ipv6\"\n")
@@ -1007,8 +1199,9 @@ func (m *Manager) applyOpenVPNLocked(prof model.OpenVPNProfile) error {
 	m.remoteServerIPs = preResolvedRemotes
 	m.stateMu.Unlock()
 
-	go m.watchProcessLifecycle(seq, proc, specHash)
-	go m.runManagementLoop(seq, mgmtPort, mgmtSecret, prof, routePolicy, specHash)
+	mgmtDone := make(chan struct{})
+	go m.watchProcessLifecycle(seq, proc, specHash, mgmtDone)
+	go m.runManagementLoop(seq, mgmtPort, mgmtSecret, prof, routePolicy, specHash, mgmtDone)
 	return nil
 }
 
@@ -1050,7 +1243,7 @@ func (m *Manager) Stop() {
 }
 
 func (m *Manager) cleanupCredentialFilesLocked() {
-	for _, name := range []string{"auth.txt", "askpass.txt", "mgmt-pw.txt", "active.ovpn"} {
+	for _, name := range []string{"auth.txt", "askpass.txt", "mgmt-pw.txt", "active.ovpn", "openvpn-runtime.log"} {
 		_ = os.Remove(filepath.Join(m.workDir, name))
 	}
 }
@@ -1086,13 +1279,26 @@ func (m *Manager) stopLocked() {
 	m.cleanupCredentialFilesLocked()
 }
 
-func (m *Manager) watchProcessLifecycle(seq uint64, proc *platformProcess, specHash string) {
+func (m *Manager) watchProcessLifecycle(seq uint64, proc *platformProcess, specHash string, mgmtDone <-chan struct{}) {
 	err := proc.Wait()
+
+	m.mu.Lock()
+	intentional := m.stopIntent
+	m.mu.Unlock()
+
+	if !intentional && mgmtDone != nil {
+		select {
+		case <-mgmtDone:
+		case <-time.After(180 * time.Millisecond):
+		}
+	}
+
+	rawOutput := proc.Output()
 	proc.KillAndCleanup()
 
 	m.mu.Lock()
 	isCurrent := m.sessionSeq == seq
-	intentional := m.stopIntent
+	intentional = m.stopIntent
 	if isCurrent {
 		m.proc = nil
 		if m.mgmtConn != nil {
@@ -1110,23 +1316,36 @@ func (m *Manager) watchProcessLifecycle(seq uint64, proc *platformProcess, specH
 		return
 	}
 
+	diagState, diagMsg := ExtractFatalOpenVPNError(rawOutput)
+
 	needNotify := false
 	m.stateMu.Lock()
 	wasConnected := m.status.State == StateConnected
 	if intentional {
 		m.status.State = StateDisconnected
-	} else if m.status.State != StateAuthFailed && m.status.State != StateError {
-		m.status.State = StateError
+	} else {
+		if m.status.State != StateAuthFailed && m.status.State != StateError {
+			if diagState == StateAuthFailed {
+				m.status.State = StateAuthFailed
+			} else {
+				m.status.State = StateError
+			}
+			m.mu.Lock()
+			m.failedSpecHash = specHash
+			m.mu.Unlock()
+		}
 		if m.status.LastError == "" {
-			if err != nil {
-				m.status.LastError = "专网连接进程已退出: " + err.Error()
+			if diagMsg != "" {
+				m.status.LastError = diagMsg
+				if diagState == StateAuthFailed {
+					m.status.State = StateAuthFailed
+				}
+			} else if err != nil {
+				m.status.LastError = "专网连接进程已退出: " + SanitizeDynamicUIErrorText(err.Error())
 			} else {
 				m.status.LastError = "专网连接已断开"
 			}
 		}
-		m.mu.Lock()
-		m.failedSpecHash = specHash
-		m.mu.Unlock()
 	}
 	if wasConnected {
 		needNotify = true
@@ -1145,7 +1364,9 @@ func (m *Manager) runManagementLoop(
 	prof model.OpenVPNProfile,
 	routePolicy string,
 	specHash string,
+	mgmtDone chan<- struct{},
 ) {
+	defer close(mgmtDone)
 	var conn net.Conn
 	deadline := time.Now().Add(6 * time.Second)
 	for time.Now().Before(deadline) {
@@ -1385,10 +1606,19 @@ func (m *Manager) handleLogMessage(
 	if strings.Contains(trimmed, "Options error:") ||
 		strings.Contains(trimmed, "VERIFY ERROR:") ||
 		strings.Contains(trimmed, "TLS Error:") ||
+		strings.Contains(trimmed, "OpenSSL: error:") ||
 		strings.Contains(trimmed, "Cannot open TUN/TAP dev") ||
+		strings.Contains(trimmed, "Cannot allocate TUN/TAP dev") ||
+		strings.Contains(trimmed, "Failed to open utun device") ||
+		strings.Contains(lower, "cannot resolve host address") ||
+		(strings.Contains(lower, "cipher ") && strings.Contains(lower, "not supported")) ||
 		strings.Contains(trimmed, "All wintun adapters on this system are currently in use") {
+		_, extracted := ExtractFatalOpenVPNError(trimmed)
+		if extracted == "" {
+			extracted = SanitizeDynamicUIErrorText(trimmed)
+		}
 		m.stateMu.Lock()
-		m.status.LastError = trimmed
+		m.status.LastError = extracted
 		m.stateMu.Unlock()
 	}
 }

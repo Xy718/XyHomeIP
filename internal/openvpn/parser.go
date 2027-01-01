@@ -16,15 +16,18 @@ import (
 
 // ParsedOVPN holds validated metadata and sanitized configuration extracted from an .ovpn file.
 type ParsedOVPN struct {
-	SanitizedContent string
-	Server           string
-	RemoteHosts      []string
-	Port             int
-	Proto            string // "udp" | "tcp"
-	HasDataCiphers   bool
-	Cipher           string
-	NeedsUserPass    bool
-	NeedsKeyPass     bool
+	SanitizedContent    string
+	Server              string
+	RemoteHosts         []string
+	Port                int
+	Proto               string // "udp" | "tcp"
+	HasDataCiphers      bool
+	DataCiphers         string
+	DataCiphersFallback string
+	HasProviders        bool
+	Cipher              string
+	NeedsUserPass       bool
+	NeedsKeyPass        bool
 }
 
 // PushedTunnelOptions holds tunnel addressing, routes, and Split-DNS parsed from an OpenVPN PUSH_REPLY frame.
@@ -311,6 +314,21 @@ func ParseAndSanitizeOVPN(rawContent, sourceFileDir string) (ParsedOVPN, error) 
 
 		case "data-ciphers":
 			parsed.HasDataCiphers = true
+			if len(toks) >= 2 {
+				parsed.DataCiphers = strings.TrimSpace(toks[1])
+			}
+			// Omit raw line here; Manager emits OpenSSL 3 compatible data-ciphers directives cleanly.
+			continue
+
+		case "data-ciphers-fallback":
+			if len(toks) >= 2 {
+				parsed.DataCiphersFallback = strings.ToUpper(strings.TrimSpace(toks[1]))
+			}
+			// Omit raw line here; Manager emits data-ciphers-fallback only when supported by the active OpenSSL provider.
+			continue
+
+		case "providers":
+			parsed.HasProviders = true
 			outLines = append(outLines, lineTrim)
 
 		case "cipher":

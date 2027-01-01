@@ -411,6 +411,8 @@ type platformProcess struct {
 	hProcess  syscall.Handle
 	pid       int
 	wintun    *wintunAdapterSession
+	out       *processOutputBuffer
+	logPath   string
 	done      chan error
 	once      sync.Once
 	cleanOnce sync.Once
@@ -419,6 +421,7 @@ type platformProcess struct {
 
 func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, error) {
 	binDir := filepath.Dir(binPath)
+	outBuf := newProcessOutputBuffer(defaultProcessOutputMaxBytes)
 	var wt *wintunAdapterSession
 	if netenv.IsPrivileged() {
 		var wErr error
@@ -434,8 +437,10 @@ func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, e
 	if netenv.IsPrivileged() && !isCurrentProcessLocalSystem() {
 		if sysTok, tErr := duplicateLocalSystemPrimaryToken(); tErr == nil && sysTok != 0 {
 			defer sysTok.Close()
+			bootLogPath := filepath.Join(workDir, "openvpn-runtime.log")
+			_ = os.Remove(bootLogPath)
 			appPtr, _ := syscall.UTF16PtrFromString(binPath)
-			cmdLineStr := fmt.Sprintf(`"%s" --config "%s"`, binPath, cfgPath)
+			cmdLineStr := fmt.Sprintf(`"%s" --log "%s" --config "%s"`, binPath, bootLogPath, cfgPath)
 			cmdLineUTF16, _ := syscall.UTF16FromString(cmdLineStr)
 			dirPtr, _ := syscall.UTF16PtrFromString(workDir)
 			envBlock := buildUTF16EnvironmentBlock("OPENSSL_MODULES=" + binDir)
@@ -480,10 +485,15 @@ func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, e
 					hProcess: pi.Process,
 					pid:      int(pi.ProcessId),
 					wintun:   wt,
+					out:      outBuf,
+					logPath:  bootLogPath,
 					done:     make(chan error, 1),
 				}
 				go func() {
 					_, _ = syscall.WaitForSingleObject(pi.Process, syscall.INFINITE)
+					if b, rErr := os.ReadFile(bootLogPath); rErr == nil && len(b) > 0 {
+						_, _ = outBuf.Write(b)
+					}
 					var exitCode uint32
 					_, _, _ = procGetExitCodeProcess.Call(uintptr(pi.Process), uintptr(unsafe.Pointer(&exitCode)))
 					if exitCode != 0 {
@@ -500,6 +510,8 @@ func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, e
 
 	cmd := exec.Command(binPath, "--config", cfgPath)
 	cmd.Dir = workDir
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
 	cmd.Env = append(os.Environ(), "OPENSSL_MODULES="+binDir)
 	netenv.HideSubprocessWindow(cmd)
 	if cmd.SysProcAttr == nil {
@@ -521,6 +533,7 @@ func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, e
 		cmd:    cmd,
 		pid:    cmd.Process.Pid,
 		wintun: wt,
+		out:    outBuf,
 		done:   make(chan error, 1),
 	}
 	go func() {
@@ -528,6 +541,26 @@ func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, e
 		close(p.done)
 	}()
 	return p, nil
+}
+
+func (p *platformProcess) Output() string {
+	if p == nil {
+		return ""
+	}
+	if p.out != nil {
+		if s := p.out.String(); s != "" {
+			return s
+		}
+	}
+	if p.logPath != "" {
+		if b, err := os.ReadFile(p.logPath); err == nil && len(b) > 0 {
+			if len(b) > defaultProcessOutputMaxBytes {
+				b = b[len(b)-defaultProcessOutputMaxBytes:]
+			}
+			return string(b)
+		}
+	}
+	return ""
 }
 
 func (p *platformProcess) PID() int {

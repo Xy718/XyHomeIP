@@ -246,6 +246,11 @@ export function OpenVPNView({
     });
   }, [externalTunnels, runtimeStatus?.interface]);
 
+  const hasActiveExternalOpenVPN = useMemo(
+    () => visibleExternalTunnels.some((vt) => /openvpn|tunnelblick|viscosity/i.test(vt.owner_name || "")),
+    [visibleExternalTunnels]
+  );
+
   const parsedSshCIDRCount = useMemo(() => splitCleanLines(sshCIDRsText).length, [sshCIDRsText]);
   const parsedSshDomainCount = useMemo(() => splitCleanLines(sshDomainsText).length, [sshDomainsText]);
 
@@ -256,13 +261,14 @@ export function OpenVPNView({
       return;
     }
     const isLikelyWG = /\[interface\]/i.test(trimmed) && /\[peer\]/i.test(trimmed);
+    const shouldAutoConnect = isLikelyWG ? true : privileged && !hasActiveExternalOpenVPN;
     setImporting(true);
     try {
       const res = await api<OpenVPNAPIResponse>("/api/openvpn", "POST", {
         name: explicitName?.trim() || "",
         file_name: fileName || "",
         raw_config: trimmed,
-        auto_connect: isLikelyWG ? true : privileged,
+        auto_connect: shouldAutoConnect,
       });
       setPasteContent("");
       setPasteName("");
@@ -270,10 +276,14 @@ export function OpenVPNView({
       setCreatePanelOpen(false);
       await refreshStatus();
       const protoLbl = isLikelyWG ? "WireGuard" : "OpenVPN";
-      showMsg(
-        res.openvpn?.enabled ? `已导入 ${protoLbl} 配置并启动连接` : `已导入 ${protoLbl} 专网配置`,
-        "success"
-      );
+      if (!isLikelyWG && hasActiveExternalOpenVPN) {
+        showMsg(`已导入 ${protoLbl} 配置，请先断开外部 OpenVPN 客户端后再开启内置连接`, "warning");
+      } else {
+        showMsg(
+          res.openvpn?.enabled ? `已导入 ${protoLbl} 配置并启动连接` : `已导入 ${protoLbl} 专网配置`,
+          "success"
+        );
+      }
     } catch (e) {
       showMsg(e instanceof Error ? e.message : "导入专网配置失败", "destructive");
     } finally {
@@ -283,18 +293,23 @@ export function OpenVPNView({
 
   const handleImportLocalDiscovered = async (item: DiscoveredLocalOVPN) => {
     const proto = resolveProfileProtocol(item.type);
+    const shouldAutoConnect = proto === "wireguard" ? true : privileged && !hasActiveExternalOpenVPN;
     setImporting(true);
     try {
       const res = await api<OpenVPNAPIResponse>("/api/openvpn", "POST", {
         name: item.name,
         local_path: item.path,
-        auto_connect: proto === "wireguard" ? true : privileged,
+        auto_connect: shouldAutoConnect,
       });
       await Promise.all([refreshStatus(), loadDiscovered()]);
-      showMsg(
-        res.openvpn?.enabled ? `已导入 ${item.name} 并启动连接` : `已导入 ${item.name}`,
-        "success"
-      );
+      if (proto === "openvpn" && hasActiveExternalOpenVPN) {
+        showMsg(`已导入 ${item.name}，请先断开外部 OpenVPN 客户端后再开启内置连接`, "warning");
+      } else {
+        showMsg(
+          res.openvpn?.enabled ? `已导入 ${item.name} 并启动连接` : `已导入 ${item.name}`,
+          "success"
+        );
+      }
     } catch (e) {
       showMsg(e instanceof Error ? e.message : "导入本地配置失败", "destructive");
     } finally {
@@ -991,6 +1006,15 @@ export function OpenVPNView({
           <Badge variant="outline" className="border-emerald-500/35 text-[10px] font-normal text-emerald-700 dark:text-emerald-300">
             自动绕行保护中
           </Badge>
+        </div>
+      )}
+
+      {ovpnEnabled && resolveProfileProtocol(activeProfile?.type) === "openvpn" && hasActiveExternalOpenVPN && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/[0.07] px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <ShieldAlert className="h-4 w-4 shrink-0" />
+          <span>
+            检测到外部 OpenVPN 客户端同时在线，同一专网证书重复拨号会引发服务端顶号与系统路由表冲突，建议先断开外部客户端
+          </span>
         </div>
       )}
 

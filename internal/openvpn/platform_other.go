@@ -19,19 +19,24 @@ func platformDeviceDirectives() []string {
 
 type platformProcess struct {
 	cmd  *exec.Cmd
+	out  *processOutputBuffer
 	done chan error
 	once sync.Once
 	err  error
 }
 
 func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, error) {
+	outBuf := newProcessOutputBuffer(defaultProcessOutputMaxBytes)
 	cmd := exec.Command(binPath, "--config", cfgPath)
 	cmd.Dir = workDir
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
 	p := &platformProcess{
 		cmd:  cmd,
+		out:  outBuf,
 		done: make(chan error, 1),
 	}
 	go func() {
@@ -39,6 +44,13 @@ func startPlatformOpenVPN(binPath, cfgPath, workDir string) (*platformProcess, e
 		close(p.done)
 	}()
 	return p, nil
+}
+
+func (p *platformProcess) Output() string {
+	if p == nil || p.out == nil {
+		return ""
+	}
+	return p.out.String()
 }
 
 func (p *platformProcess) PID() int {

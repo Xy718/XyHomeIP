@@ -3,9 +3,16 @@ package internal_test
 import (
 	"bufio"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -574,5 +581,246 @@ srv.close()
 		if _, stErr := os.Stat(p); !os.IsNotExist(stErr) {
 			t.Fatalf("expected stored .ovpn payload file %s to be deleted", p)
 		}
+	}
+}
+
+func generateSelfSignedTestOVPN(t *testing.T, host string, port int, extraDirectives string, corruptCert bool) string {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1001),
+		Subject:               pkix.Name{CommonName: "xyhomeip-ovpn-test"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	clientCertPEM := certPEM
+	if corruptCert {
+		clientCertPEM = "-----BEGIN CERTIFICATE-----\nNOT_VALID_BASE64_CERT_PAYLOAD\n-----END CERTIFICATE-----\n"
+	}
+	return fmt.Sprintf(`client
+dev tun
+proto udp
+remote %s %d
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+remote-cert-tls server
+auth SHA512
+%s
+<ca>
+%s</ca>
+<cert>
+%s</cert>
+<key>
+%s</key>
+`, host, port, extraDirectives, certPEM, clientCertPEM, keyPEM)
+}
+
+func TestBuildRuntimeCipherDirectives_OpenSSL3AndLegacyCompatibility(t *testing.T) {
+	openSSL3DefaultSet := map[string]bool{
+		"AES-256-GCM":       true,
+		"AES-128-GCM":       true,
+		"CHACHA20-POLY1305": true,
+		"AES-256-CBC":       true,
+		"AES-192-CBC":       true,
+		"AES-128-CBC":       true,
+	}
+
+	// 1. Standard modern .ovpn without --cipher or --data-ciphers must never inject mandatory BF-CBC
+	pModern, err := openvpn.ParseAndSanitizeOVPN(syntheticInlineOVPN, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirsModern := openvpn.BuildRuntimeCipherDirectivesWithEnv(pModern, openSSL3DefaultSet, false)
+	joinedModern := strings.Join(dirsModern, "\n")
+	if strings.Contains(joinedModern, "BF-CBC") {
+		t.Fatalf("modern profile without BF-CBC must not inject BF-CBC into data-ciphers, got:\n%s", joinedModern)
+	}
+	if !strings.Contains(joinedModern, "data-ciphers AES-256-GCM:AES-128-GCM:?CHACHA20-POLY1305:AES-256-CBC:AES-192-CBC:AES-128-CBC") {
+		t.Fatalf("unexpected modern data-ciphers output:\n%s", joinedModern)
+	}
+
+	// 2. Legacy .ovpn with `cipher BF-CBC` on static OpenSSL 3 without legacy module (macOS):
+	// BF-CBC must be marked optional (?BF-CBC) and data-ciphers-fallback BF-CBC must NOT be emitted.
+	pLegacyBF, err := openvpn.ParseAndSanitizeOVPN(syntheticInlineOVPN+"\ncipher BF-CBC\n", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirsMacBF := openvpn.BuildRuntimeCipherDirectivesWithEnv(pLegacyBF, openSSL3DefaultSet, false)
+	joinedMacBF := strings.Join(dirsMacBF, "\n")
+	if !strings.Contains(joinedMacBF, ":?BF-CBC") || strings.Contains(joinedMacBF, "data-ciphers-fallback BF-CBC") {
+		t.Fatalf("macOS static OpenSSL 3 must mark ?BF-CBC optional and omit unsupported fallback, got:\n%s", joinedMacBF)
+	}
+
+	// 3. Same legacy .ovpn with `cipher BF-CBC` on Windows where legacy.dll is bundled:
+	// must load `providers legacy default` and allow `data-ciphers-fallback BF-CBC`.
+	dirsWinBF := openvpn.BuildRuntimeCipherDirectivesWithEnv(pLegacyBF, openSSL3DefaultSet, true)
+	joinedWinBF := strings.Join(dirsWinBF, "\n")
+	if !strings.Contains(joinedWinBF, "providers legacy default") ||
+		!strings.Contains(joinedWinBF, ":BF-CBC") ||
+		!strings.Contains(joinedWinBF, "data-ciphers-fallback BF-CBC") {
+		t.Fatalf("Windows with legacy.dll should enable providers legacy default + BF-CBC fallback, got:\n%s", joinedWinBF)
+	}
+
+	// 4. Transitional OpenVPN 2.5 .ovpn explicitly listing `data-ciphers AES-256-GCM:AES-128-GCM:BF-CBC`
+	pExplicitDC, err := openvpn.ParseAndSanitizeOVPN(syntheticInlineOVPN+"\ndata-ciphers AES-256-GCM:AES-128-GCM:BF-CBC\n", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirsExplicitMac := openvpn.BuildRuntimeCipherDirectivesWithEnv(pExplicitDC, openSSL3DefaultSet, false)
+	if strings.Join(dirsExplicitMac, "\n") != "data-ciphers AES-256-GCM:AES-128-GCM:?BF-CBC" {
+		t.Fatalf("expected unsupported BF-CBC in explicit data-ciphers to become optional ?BF-CBC, got: %v", dirsExplicitMac)
+	}
+}
+
+func TestSanitizeDynamicUIErrorText_NoParenAndNoInterpunct(t *testing.T) {
+	rawLog := "2027-01-02 02:35:23 Opening utun10 failed (connect(AF_SYS_CONTROL)): Operation not permitted (errno=1) · retry（测试）"
+	clean := openvpn.SanitizeDynamicUIErrorText(rawLog)
+	if strings.ContainsAny(clean, "()（）\u00b7") {
+		t.Fatalf("sanitized UI error text still contains forbidden paren or interpunct characters: %q", clean)
+	}
+	st, msg := openvpn.ExtractFatalOpenVPNError("2027-01-02 02:35:10 Unsupported cipher in --data-ciphers: BF-CBC\nOptions error: --data-ciphers list contains unsupported ciphers or is too long.\nExiting due to fatal error\n")
+	if st != openvpn.StateError || !strings.Contains(msg, "BF-CBC") || strings.ContainsAny(msg, "()（）\u00b7") {
+		t.Fatalf("unexpected extracted cipher error: state=%q msg=%q", st, msg)
+	}
+}
+
+func TestOpenVPNManager_RealBundledBinaryAcceptsRuntimeConfigAndCapturesErrors(t *testing.T) {
+	realBin := openvpn.FindBinary("")
+	if realBin == "" {
+		t.Skip("bundled xyhomeip-openvpn binary not present in test environment")
+	}
+
+	ciphers := openvpn.ProbeSupportedCiphers(realBin)
+	if !ciphers["AES-256-GCM"] || !ciphers["AES-256-CBC"] {
+		t.Fatalf("expected ProbeSupportedCiphers(%s) to report AES-256-GCM and AES-256-CBC, got %d ciphers", realBin, len(ciphers))
+	}
+
+	// Dummy UDP sink on loopback so xyhomeip-openvpn stays in CONNECTING handshake without touching external network
+	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udpConn.Close()
+	udpPort := udpConn.LocalAddr().(*net.UDPAddr).Port
+
+	tmpDir := t.TempDir()
+	store, err := model.NewStore(filepath.Join(tmpDir, "cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := openvpn.NewManager(store, realBin, false, nil)
+	mgr.SetAllowUnprivilegedForTest(true)
+	defer mgr.Stop()
+
+	// Part A: Valid modern profile (no data-ciphers, no cipher, matching user's OpenVPN Connect profile)
+	validOVPN := generateSelfSignedTestOVPN(t, "127.0.0.1", udpPort, "", false)
+	parsedValid, err := openvpn.ParseAndSanitizeOVPN(validOVPN, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveOpenVPNPayload("ovpn-real-ok", parsedValid.SanitizedContent); err != nil {
+		t.Fatal(err)
+	}
+	cfgValid, err := store.Update(func(c *model.AppConfig) error {
+		c.OpenVPN = model.OpenVPNConfig{
+			Enabled:         true,
+			ActiveProfileID: "ovpn-real-ok",
+			Profiles: []model.OpenVPNProfile{
+				{
+					ID:          "ovpn-real-ok",
+					Name:        "OpenVPN Real Engine Check",
+					Type:        model.IntranetProtocolOpenVPN,
+					Server:      "127.0.0.1",
+					Port:        udpPort,
+					Proto:       "udp",
+					RoutePolicy: model.OpenVPNRoutePolicySplit,
+				},
+			},
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Apply(cfgValid); err != nil {
+		t.Fatalf("mgr.Apply valid profile failed: %v", err)
+	}
+
+	// Wait 450ms to confirm xyhomeip-openvpn does NOT crash at startup with exit status 1
+	time.Sleep(450 * time.Millisecond)
+	st := mgr.Status(cfgValid)
+	if st.State != openvpn.StateConnecting {
+		t.Fatalf("expected real xyhomeip-openvpn to enter connecting state cleanly, got state=%q last_error=%q", st.State, st.LastError)
+	}
+	mgr.Stop()
+
+	// Part B: Corrupted inline certificate causing pre-management startup exit -> must surface specific OpenSSL/cert error, not bare "exit status 1"
+	badOVPN := generateSelfSignedTestOVPN(t, "127.0.0.1", udpPort, "", true)
+	parsedBad, err := openvpn.ParseAndSanitizeOVPN(badOVPN, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveOpenVPNPayload("ovpn-real-bad", parsedBad.SanitizedContent); err != nil {
+		t.Fatal(err)
+	}
+	cfgBad, err := store.Update(func(c *model.AppConfig) error {
+		c.OpenVPN = model.OpenVPNConfig{
+			Enabled:         true,
+			ActiveProfileID: "ovpn-real-bad",
+			Profiles: []model.OpenVPNProfile{
+				{
+					ID:          "ovpn-real-bad",
+					Name:        "OpenVPN Broken Cert Check",
+					Type:        model.IntranetProtocolOpenVPN,
+					Server:      "127.0.0.1",
+					Port:        udpPort,
+					Proto:       "udp",
+					RoutePolicy: model.OpenVPNRoutePolicySplit,
+				},
+			},
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr.ResetFailureLatch()
+	if err := mgr.Apply(cfgBad); err != nil {
+		t.Fatalf("mgr.Apply bad profile failed: %v", err)
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	var badSt model.OpenVPNRuntimeStatus
+	for time.Now().Before(deadline) {
+		badSt = mgr.Status(cfgBad)
+		if badSt.State == openvpn.StateError && badSt.LastError != "" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if badSt.State != openvpn.StateError {
+		t.Fatalf("expected broken cert profile to transition to StateError, got: %+v", badSt)
+	}
+	if strings.Contains(badSt.LastError, "exit status 1") || strings.ContainsAny(badSt.LastError, "()（）\u00b7") {
+		t.Fatalf("expected actionable paren-free OpenVPN diagnostic instead of raw exit status 1, got: %q", badSt.LastError)
 	}
 }

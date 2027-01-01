@@ -188,7 +188,7 @@
 - (void)ensureDaemonRunning {
     NSString *bundleVer = self.launchedBundleVersion.length > 0
         ? self.launchedBundleVersion
-        : ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.11");
+        : ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.12");
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
@@ -322,7 +322,7 @@
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
-    self.launchedBundleVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.11";
+    self.launchedBundleVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.12";
     BOOL silentLaunch = [[[NSProcessInfo processInfo] arguments] containsObject:@"--silent"];
     [NSApp setActivationPolicy:silentLaunch ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
     [self installMainMenuForShortcuts];
