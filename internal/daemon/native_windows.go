@@ -40,9 +40,11 @@ var (
 	procDestroyIcon         = modUser32.NewProc("DestroyIcon")
 	procGetDC               = modUser32.NewProc("GetDC")
 	procReleaseDC           = modUser32.NewProc("ReleaseDC")
-	procGetForegroundWindow = modUser32.NewProc("GetForegroundWindow")
-	procFindWindowW         = modUser32.NewProc("FindWindowW")
-	procPostMessageW        = modUser32.NewProc("PostMessageW")
+	procGetForegroundWindow      = modUser32.NewProc("GetForegroundWindow")
+	procFindWindowW              = modUser32.NewProc("FindWindowW")
+	procFindWindowExW            = modUser32.NewProc("FindWindowExW")
+	procGetWindowThreadProcessId = modUser32.NewProc("GetWindowThreadProcessId")
+	procPostMessageW             = modUser32.NewProc("PostMessageW")
 	procGetObjectW          = modGdi32.NewProc("GetObjectW")
 	procGetDIBits           = modGdi32.NewProc("GetDIBits")
 	procDeleteObject        = modGdi32.NewProc("DeleteObject")
@@ -140,16 +142,37 @@ func (s *Server) setAutoStartEnabled(_ bool) error {
 }
 
 func notifyWindowsTrayUpdateRestart() bool {
-	clsPtr, err := syscall.UTF16PtrFromString("XyHomeIPTrayHostClass")
-	if err != nil {
-		return false
+	selfPID := uint32(os.Getpid())
+	notifiedPIDs := map[uint32]bool{}
+	notified := false
+	for _, clsName := range []string{"XyHomeIPTrayHostClass", "XyHomeIPMainWndClass"} {
+		clsPtr, err := syscall.UTF16PtrFromString(clsName)
+		if err != nil {
+			continue
+		}
+		var prev uintptr
+		for step := 0; step < 32; step++ {
+			hwnd, _, _ := procFindWindowExW.Call(0, prev, uintptr(unsafe.Pointer(clsPtr)), 0)
+			if hwnd == 0 {
+				break
+			}
+			prev = hwnd
+			var pid uint32
+			procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+			if pid != 0 && (pid == selfPID || notifiedPIDs[pid]) {
+				continue
+			}
+			r, _, _ := procPostMessageW.Call(hwnd, wmTrayUpdateRestartMsg, 0, 0)
+			if r != 0 {
+				notified = true
+				if pid != 0 {
+					notifiedPIDs[pid] = true
+				}
+			}
+		}
+		runtime.KeepAlive(clsPtr)
 	}
-	hwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(clsPtr)), 0)
-	if hwnd == 0 {
-		return false
-	}
-	r, _, _ := procPostMessageW.Call(hwnd, wmTrayUpdateRestartMsg, 0, 0)
-	return r != 0
+	return notified
 }
 
 func (s *Server) reloadSelfProcess() {

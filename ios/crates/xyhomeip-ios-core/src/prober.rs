@@ -1004,8 +1004,9 @@ fn parse_content_disposition_filename(cd: &str) -> String {
 pub async fn check_github_releases(
     fallback_ob: Option<(&Arc<OutboundManager>, &str)>,
 ) -> Result<Vec<ReleaseVersionInfo>> {
+    let ua = format!("XyHomeIP-iOS/{APP_VERSION}");
     let api_url = format!("https://api.github.com/repos/{DEFAULT_UPDATE_REPO}/releases?per_page=10");
-    if let Ok(resp) = http_get_direct_or_proxy(&api_url, "XyHomeIP-iOS/1.0.9", fallback_ob).await {
+    if let Ok(resp) = http_get_direct_or_proxy(&api_url, &ua, fallback_ob).await {
         if let Ok(arr) = serde_json::from_str::<Vec<Value>>(&resp.body) {
             let mut list = Vec::new();
             for (idx, item) in arr.iter().enumerate() {
@@ -1055,7 +1056,7 @@ pub async fn check_github_releases(
 
     // Atom fallback when GitHub REST API is anonymously rate-limited
     let atom_url = format!("https://github.com/{DEFAULT_UPDATE_REPO}/releases.atom");
-    let resp = http_get_direct_or_proxy(&atom_url, "XyHomeIP-iOS/1.0.9", fallback_ob).await?;
+    let resp = http_get_direct_or_proxy(&atom_url, &ua, fallback_ob).await?;
     let mut list = Vec::new();
     for (idx, chunk) in resp.body.split("<entry>").skip(1).take(10).enumerate() {
         if let Some(tag_pos) = chunk.find("/releases/tag/") {

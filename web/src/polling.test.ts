@@ -147,4 +147,87 @@ test("mergeMonotonicUpdateStatus prevents out-of-order percentage oscillation an
   assert.equal(mergedRetry.progress_pct, 2);
   assert.equal(mergedRetry.downloaded_bytes, 0);
   assert.equal(mergedRetry.pipeline_run_id, 2);
+
+  // 6. Daemon restart into upgraded version resets state_seq=1..3 and clears pipeline_run_id:
+  //    MUST immediately adopt the new daemon's idle snapshot instead of freezing at 100% restarting!
+  const restartingOldDaemon = baseStatus({
+    current_version: "1.0.6",
+    latest_version: "1.0.10",
+    target_version: "1.0.10",
+    has_update: true,
+    behind_count: 4,
+    phase: "restarting",
+    state_seq: 542,
+    pipeline_run_id: 1,
+    progress_pct: 100,
+    message: "更新已完成，正在重启新版本服务与托盘...",
+  });
+  const bootedNewDaemon = baseStatus({
+    current_version: "1.0.10",
+    latest_version: "1.0.10",
+    target_version: undefined,
+    has_update: false,
+    behind_count: 0,
+    phase: "idle",
+    state_seq: 2,
+    pipeline_run_id: undefined,
+    progress_pct: 0,
+    downloaded_bytes: 0,
+    message: "",
+  });
+  const mergedAfterUpgrade = mergeMonotonicUpdateStatus(restartingOldDaemon, bootedNewDaemon);
+  assert.equal(mergedAfterUpgrade.current_version, "1.0.10");
+  assert.equal(mergedAfterUpgrade.phase, "idle");
+  assert.equal(mergedAfterUpgrade.has_update, false);
+  assert.equal(mergedAfterUpgrade.state_seq, 2);
+
+  // 7. Rollback to historical version and same-version daemon restart after "restarting" also unlock cleanly
+  const bootedRollbackDaemon = baseStatus({
+    current_version: "1.0.8",
+    latest_version: "1.0.10",
+    target_version: undefined,
+    has_update: true,
+    behind_count: 2,
+    phase: "idle",
+    state_seq: 1,
+    pipeline_run_id: undefined,
+    progress_pct: 0,
+    message: "",
+  });
+  const mergedRollback = mergeMonotonicUpdateStatus(
+    baseStatus({
+      current_version: "1.0.10",
+      target_version: "1.0.8",
+      phase: "restarting",
+      state_seq: 388,
+      pipeline_run_id: 1,
+      progress_pct: 100,
+    }),
+    bootedRollbackDaemon
+  );
+  assert.equal(mergedRollback.current_version, "1.0.8");
+  assert.equal(mergedRollback.phase, "idle");
+
+  const sameVerFreshBoot = baseStatus({
+    current_version: "1.0.10",
+    target_version: undefined,
+    phase: "idle",
+    state_seq: 1,
+    pipeline_run_id: undefined,
+    progress_pct: 0,
+    message: "",
+  });
+  const mergedSameVerRestart = mergeMonotonicUpdateStatus(
+    baseStatus({
+      current_version: "1.0.10",
+      target_version: "1.0.10",
+      phase: "restarting",
+      state_seq: 410,
+      pipeline_run_id: 1,
+      progress_pct: 100,
+    }),
+    sameVerFreshBoot
+  );
+  assert.equal(mergedSameVerRestart.phase, "idle");
+  assert.equal(mergedSameVerRestart.state_seq, 1);
 });

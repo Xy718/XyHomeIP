@@ -26,7 +26,7 @@ import (
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.9"
+var appVersion = "1.0.10"
 
 const (
 	wmDestroy        = 0x0002
@@ -177,9 +177,10 @@ var (
 	procGetMessageW         = user32.NewProc("GetMessageW")
 	procTranslateMessage    = user32.NewProc("TranslateMessage")
 	procDispatchMessageW    = user32.NewProc("DispatchMessageW")
-	procPostQuitMessage     = user32.NewProc("PostQuitMessage")
-	procPostMessageW        = user32.NewProc("PostMessageW")
-	procFindWindowW         = user32.NewProc("FindWindowW")
+	procPostQuitMessage              = user32.NewProc("PostQuitMessage")
+	procPostMessageW                 = user32.NewProc("PostMessageW")
+	procChangeWindowMessageFilterEx  = user32.NewProc("ChangeWindowMessageFilterEx")
+	procFindWindowW                  = user32.NewProc("FindWindowW")
 	procLoadIconW           = user32.NewProc("LoadIconW")
 	procLoadImageW          = user32.NewProc("LoadImageW")
 	procLoadCursorW         = user32.NewProc("LoadCursorW")
@@ -354,7 +355,36 @@ type trayAppState struct {
 	privResOK         bool
 	privResMsg        string
 	privResToken      string
+	restartMu         sync.Mutex
+	restartTargetVer  string
 	ovpnMenuIDs       []string
+}
+
+func (st *trayAppState) setRestartTargetVersion(ver string) {
+	st.restartMu.Lock()
+	st.restartTargetVer = strings.TrimSpace(ver)
+	st.restartMu.Unlock()
+}
+
+func (st *trayAppState) getRestartTargetVersion() string {
+	st.restartMu.Lock()
+	defer st.restartMu.Unlock()
+	return st.restartTargetVer
+}
+
+func allowTrayUIPIMessages(hwnd uintptr) {
+	if hwnd == 0 || procChangeWindowMessageFilterEx.Find() != nil {
+		return
+	}
+	const msgfltAllow = 1
+	for _, msg := range []uint32{
+		wmOpenPanelMsg,
+		wmReloadPanelMsg,
+		wmUpdateRestartMsg,
+		wmOpenConfigDirMsg,
+	} {
+		procChangeWindowMessageFilterEx.Call(hwnd, uintptr(msg), msgfltAllow, 0)
+	}
 }
 
 type winOpenFileNameW struct {
@@ -448,31 +478,32 @@ func readTokenAndAddr(configDir string) (token, listenAddr string) {
 	return token, listenAddr
 }
 
-func pingDaemon(listenAddr string) (ok bool, priv bool) {
+func pingDaemon(listenAddr string) (ok bool, priv bool, ver string) {
 	cl := &http.Client{
 		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 		Timeout:   650 * time.Millisecond,
 	}
 	resp, err := cl.Get("http://" + listenAddr + "/api/ping")
 	if err != nil {
-		return false, false
+		return false, false, ""
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return false, false
+		return false, false, ""
 	}
 	var res struct {
 		OK         bool   `json:"ok"`
 		App        string `json:"app"`
 		Privileged bool   `json:"privileged"`
+		Version    string `json:"version"`
 	}
 	if json.NewDecoder(resp.Body).Decode(&res) != nil {
-		return false, false
+		return false, false, ""
 	}
 	if !res.OK || res.App != "xyhomeip" {
-		return false, false
+		return false, false, ""
 	}
-	return true, res.Privileged
+	return true, res.Privileged, strings.TrimSpace(res.Version)
 }
 
 // shutdownLegacyPortDaemonIfOwned asks an older XyHomeIP v1.0.0/v1.0.1 daemon still bound to
@@ -539,7 +570,7 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 	cleanupOrRecoverOldFiles(st.exeDir)
 	var tok string
 	tok, st.listenAddr = readTokenAndAddr(st.configDir)
-	if ok, priv := pingDaemon(st.listenAddr); ok {
+	if ok, priv, _ := pingDaemon(st.listenAddr); ok {
 		st.daemonPrivileged.Store(priv)
 		return true
 	}
@@ -563,7 +594,7 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 				if curAddr != "" {
 					st.listenAddr = curAddr
 				}
-				if ok, priv := pingDaemon(st.listenAddr); ok {
+				if ok, priv, _ := pingDaemon(st.listenAddr); ok {
 					st.daemonPrivileged.Store(priv)
 					return true
 				}
@@ -589,7 +620,7 @@ func (st *trayAppState) ensureDaemonRunningMode(allowDuringSwitch bool, preferEl
 
 	deadline := time.Now().Add(4500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if ok, priv := pingDaemon(st.listenAddr); ok {
+		if ok, priv, _ := pingDaemon(st.listenAddr); ok {
 			st.daemonPrivileged.Store(priv)
 			return true
 		}
@@ -1153,7 +1184,7 @@ func (st *trayAppState) showNativeWindowOnUIThread() {
 	}
 
 	panelURL, tok := st.buildPanelURL()
-	if ok, _ := pingDaemon(st.listenAddr); !ok {
+	if ok, _, _ := pingDaemon(st.listenAddr); !ok {
 		if !st.ensureDaemonRunning() {
 			st.showingRecovery.Store(true)
 			st.chromium.NavigateToString(st.buildOfflineRecoveryHTML())
@@ -1338,7 +1369,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 					}
 					waitFree := time.Now().Add(2500 * time.Millisecond)
 					for time.Now().Before(waitFree) {
-						if ok, _ := pingDaemon(addr); !ok {
+						if ok, _, _ := pingDaemon(addr); !ok {
 							break
 						}
 						time.Sleep(120 * time.Millisecond)
@@ -1348,7 +1379,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 					taskDeadline := time.Now().Add(5500 * time.Millisecond)
 					for time.Now().Before(taskDeadline) {
 						_, curAddr := readTokenAndAddr(st.configDir)
-						if ok, priv := pingDaemon(curAddr); ok && priv {
+						if ok, priv, _ := pingDaemon(curAddr); ok && priv {
 							st.daemonPrivileged.Store(true)
 							st.updateTrayTip()
 							newTok, _ := readTokenAndAddr(st.configDir)
@@ -1439,7 +1470,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 			exitedEarly := false
 			for time.Now().Before(deadline) {
 				_, curAddr := readTokenAndAddr(st.configDir)
-				if ok, priv := pingDaemon(curAddr); ok && priv {
+				if ok, priv, _ := pingDaemon(curAddr); ok && priv {
 					st.daemonPrivileged.Store(true)
 					st.updateTrayTip()
 					succeeded = true
@@ -1450,7 +1481,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 					if waitRet == 0 { // WAIT_OBJECT_0: elevated xyhomeipd.exe exited prematurely
 						time.Sleep(120 * time.Millisecond)
 						_, curAddr2 := readTokenAndAddr(st.configDir)
-						if ok, priv := pingDaemon(curAddr2); ok && priv {
+						if ok, priv, _ := pingDaemon(curAddr2); ok && priv {
 							st.daemonPrivileged.Store(true)
 							st.updateTrayTip()
 							succeeded = true
@@ -1503,7 +1534,7 @@ func (st *trayAppState) setDaemonPrivilege(wantEnable bool, notifyWeb bool) {
 		}
 		waitClose := time.Now().Add(3 * time.Second)
 		for time.Now().Before(waitClose) {
-			if ok, _ := pingDaemon(addr); !ok {
+			if ok, _, _ := pingDaemon(addr); !ok {
 				break
 			}
 			time.Sleep(150 * time.Millisecond)
@@ -2215,18 +2246,26 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 
 	case wmUpdateRestartMsg:
-		if app != nil {
-			app.quitting.Store(true)
+		if app != nil && app.quitting.CompareAndSwap(false, true) {
 			wasVis := false
 			if app.hwnd != 0 {
 				vis, _, _ := procIsWindowVisible.Call(app.hwnd)
 				wasVis = vis != 0
 			}
 			app.removeTrayIcon()
+			if app.hwnd != 0 {
+				procDestroyWindow.Call(app.hwnd)
+				app.hwnd = 0
+			}
+			if app.trayHwnd != 0 {
+				procDestroyWindow.Call(app.trayHwnd)
+				app.trayHwnd = 0
+			}
 			if app.hMutex != 0 {
 				procCloseHandle.Call(app.hMutex)
 				app.hMutex = 0
 			}
+			cleanupOrRecoverOldFiles(app.exeDir)
 			nextExe := filepath.Join(app.exeDir, "XyHomeIP.exe")
 			var uiCmd *exec.Cmd
 			if wasVis {
@@ -2234,13 +2273,8 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			} else {
 				uiCmd = exec.Command(nextExe, "--silent")
 			}
+			uiCmd.Env = buildTrayRestartEnv(os.Environ(), app.getRestartTargetVersion())
 			_ = uiCmd.Start()
-			if app.hwnd != 0 {
-				procDestroyWindow.Call(app.hwnd)
-			}
-			if app.trayHwnd != 0 {
-				procDestroyWindow.Call(app.trayHwnd)
-			}
 			procPostQuitMessage.Call(0)
 		}
 		return 0
@@ -2496,20 +2530,37 @@ func main() {
 	wndTitlePtr, _ := syscall.UTF16PtrFromString("XyHomeIP")
 	mutexNamePtr, _ := syscall.UTF16PtrFromString(`Local\XyHomeIP_TrayApp_Mutex`)
 
-	hMutex, _, mutexErr := procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mutexNamePtr)))
-	if hMutex != 0 {
-		if errno, ok := mutexErr.(syscall.Errno); ok && errno == 183 { // ERROR_ALREADY_EXISTS
-			if !*silent {
-				existingHwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(trayClassPtr)), 0)
-				if existingHwnd == 0 {
-					existingHwnd, _, _ = procFindWindowW.Call(uintptr(unsafe.Pointer(mainClassPtr)), 0)
+	waitPrevExit := strings.TrimSpace(os.Getenv(envUpdateRestart)) == "1"
+	var hMutex uintptr
+	alreadyRunning := false
+	mutexDeadline := time.Now().Add(3 * time.Second)
+	for {
+		var mutexErr error
+		hMutex, _, mutexErr = procCreateMutexW.Call(0, 0, uintptr(unsafe.Pointer(mutexNamePtr)))
+		if hMutex != 0 {
+			if errno, ok := mutexErr.(syscall.Errno); ok && errno == 183 { // ERROR_ALREADY_EXISTS
+				if waitPrevExit && time.Now().Before(mutexDeadline) {
+					procCloseHandle.Call(hMutex)
+					hMutex = 0
+					time.Sleep(80 * time.Millisecond)
+					continue
 				}
-				if existingHwnd != 0 {
-					procPostMessageW.Call(existingHwnd, wmOpenPanelMsg, 0, 0)
-				}
+				alreadyRunning = true
 			}
-			return
 		}
+		break
+	}
+	if alreadyRunning {
+		if !*silent {
+			existingHwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(trayClassPtr)), 0)
+			if existingHwnd == 0 {
+				existingHwnd, _, _ = procFindWindowW.Call(uintptr(unsafe.Pointer(mainClassPtr)), 0)
+			}
+			if existingHwnd != 0 {
+				procPostMessageW.Call(existingHwnd, wmOpenPanelMsg, 0, 0)
+			}
+		}
+		return
 	}
 
 	exePath, err := os.Executable()
@@ -2554,9 +2605,11 @@ func main() {
 		}()
 	}
 
-	// Background supervisor keeps daemon status synced and recovers only after 2 consecutive missed pings (avoids racing reload/privilege handoff)
+	// Background supervisor keeps daemon status synced, self-heals missed update restarts when
+	// /api/ping reports a newer/switched daemon version, and recovers after 2 consecutive missed pings.
 	go func() {
 		missedPings := 0
+		reloadedMismatchVer := ""
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
@@ -2565,11 +2618,30 @@ func main() {
 				continue
 			}
 			_, addr := readTokenAndAddr(app.configDir)
-			if ok, priv := pingDaemon(addr); ok {
+			if ok, priv, ver := pingDaemon(addr); ok {
 				missedPings = 0
 				prev := app.daemonPrivileged.Swap(priv)
 				if prev != priv {
 					app.updateTrayTip()
+				}
+				wantRestart, reloadOnly := shouldSelfRestartTrayForDaemonVersion(
+					appVersion,
+					ver,
+					os.Getenv(envRestartedForVer),
+				)
+				if wantRestart && !app.quitting.Load() && !app.switchingPriv.Load() {
+					cleanupOrRecoverOldFiles(app.exeDir)
+					nextExe := filepath.Join(app.exeDir, "XyHomeIP.exe")
+					if st, sErr := os.Stat(nextExe); sErr == nil && !st.IsDir() && st.Size() > 0 {
+						app.setRestartTargetVersion(ver)
+						if targetHwnd := app.notifyOwnerHwnd(); targetHwnd != 0 {
+							procPostMessageW.Call(targetHwnd, wmUpdateRestartMsg, 0, 0)
+							continue
+						}
+					}
+				} else if reloadOnly && reloadedMismatchVer != ver && app.hwnd != 0 {
+					reloadedMismatchVer = ver
+					procPostMessageW.Call(app.hwnd, wmReloadPanelMsg, 0, 0)
 				}
 				if app.showingRecovery.Load() && app.hwnd != 0 {
 					procPostMessageW.Call(app.hwnd, wmReloadPanelMsg, 0, 0)
@@ -2624,6 +2696,7 @@ func main() {
 		0, 0, hInstance, 0,
 	)
 	app.trayHwnd = trayHwnd
+	allowTrayUIPIMessages(trayHwnd)
 
 	dpi := windowDPI(0)
 	winW := 1040 * dpi / 96
@@ -2663,6 +2736,7 @@ func main() {
 		return
 	}
 	app.hwnd = hwnd
+	allowTrayUIPIMessages(hwnd)
 	procSendMessageW.Call(hwnd, wmSetIcon, 1, app.hIconBig) // ICON_BIG
 	procSendMessageW.Call(hwnd, wmSetIcon, 0, app.hIconSm)  // ICON_SMALL
 	applyFramelessDWMChrome(hwnd, false)

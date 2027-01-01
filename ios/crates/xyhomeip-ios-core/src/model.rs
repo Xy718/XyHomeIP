@@ -17,7 +17,7 @@ use crate::cn_domains::{
     normalize_idn_domain, DEFAULT_CN_DOMAIN_SUFFIXES,
 };
 
-pub const APP_VERSION: &str = "1.0.9";
+pub const APP_VERSION: &str = "1.0.10";
 pub const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:22899";
 pub const DEFAULT_CONTROL_PORT: u16 = 22899;
 pub const DEFAULT_DISPATCHER_PORT: u16 = 22900;

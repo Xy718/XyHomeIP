@@ -1168,6 +1168,8 @@ export default function App() {
   }, []);
 
   const PENDING_TUN_AFTER_AUTH_KEY = "xyhomeip_pending_tun_after_auth";
+  const bootDaemonVersionRef = useRef("");
+  const reloadingForVersionRef = useRef(false);
   const statusEpochRef = useRef(0);
   const statusPollRef = useRef(createPollCoordinator<StatusResponse>());
   const rulesPollRef = useRef(createPollCoordinator<ClashRulesResponse>());
@@ -1341,6 +1343,33 @@ export default function App() {
 
   const isUpdatePipelineActive =
     applyingUpdate || isActiveUpdatePipelinePhase(updateInfo?.phase);
+
+  const hasNewerVersionAvailable = Boolean(
+    updateInfo?.has_update &&
+      updateInfo.latest_version &&
+      compareSemVerStrings(
+        updateInfo.latest_version,
+        status?.version || updateInfo.current_version
+      ) > 0
+  );
+
+  useEffect(() => {
+    const liveVer = (status?.version || "").trim();
+    if (!liveVer) return;
+    if (!bootDaemonVersionRef.current) {
+      bootDaemonVersionRef.current = liveVer;
+      return;
+    }
+    if (liveVer !== bootDaemonVersionRef.current && !reloadingForVersionRef.current) {
+      reloadingForVersionRef.current = true;
+      setApplyingUpdate(false);
+      setUpdateDialogOpen(false);
+      showMsg(`已切换至 v${liveVer}，正在刷新新版界面...`, "success");
+      window.setTimeout(() => {
+        window.location.reload();
+      }, 250);
+    }
+  }, [showMsg, status?.version]);
 
   useEffect(() => {
     if (!updateDialogOpen && !isUpdatePipelineActive) return;
@@ -3820,7 +3849,7 @@ export default function App() {
           </div>
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="text-sm font-semibold tracking-tight">XyHomeIP</span>
-            {updateInfo?.has_update && updateInfo.latest_version ? (
+            {hasNewerVersionAvailable && updateInfo?.latest_version ? (
               <button
                 type="button"
                 data-no-drag="true"
@@ -8098,7 +8127,7 @@ export default function App() {
                         <div className="flex items-center gap-2">
                           <span className="text-muted-foreground">当前版本</span>
                           <code className="font-mono font-semibold">v{status?.version || "1.0.0"}</code>
-                          {updateInfo?.has_update && updateInfo.latest_version && (
+                          {hasNewerVersionAvailable && updateInfo?.latest_version && (
                             <Badge variant="success" className="px-1.5 py-0 font-mono text-[10px]">
                               可升级 v{updateInfo.latest_version}
                             </Badge>

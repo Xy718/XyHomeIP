@@ -144,13 +144,24 @@ func (u *Updater) installVerifiedZip(ctx context.Context, tmpDir, zipPath string
 		time.Sleep(450 * time.Millisecond)
 		if os.Geteuid() == 0 {
 			_ = exec.Command("/usr/bin/killall", "XyHomeIP").Run()
-			time.Sleep(250 * time.Millisecond)
-			u.srv.Shutdown()
+			time.Sleep(200 * time.Millisecond)
+			var reopenScript string
 			if uid > 0 {
-				_ = exec.Command("/bin/launchctl", "asuser", strconv.Itoa(uid), "/usr/bin/open", "-a", targetApp).Run()
+				reopenScript = fmt.Sprintf(
+					"sleep 0.7; /bin/launchctl asuser %d /usr/bin/open -a %q >/dev/null 2>&1 || true",
+					uid,
+					targetApp,
+				)
 			} else {
-				_ = exec.Command("/usr/bin/open", "-a", targetApp).Run()
+				reopenScript = fmt.Sprintf(
+					"sleep 0.7; /usr/bin/open -a %q >/dev/null 2>&1 || true",
+					targetApp,
+				)
 			}
+			reopenCmd := exec.Command("/bin/sh", "-c", reopenScript)
+			reopenCmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+			_ = reopenCmd.Start()
+			u.srv.Shutdown()
 			os.Exit(0)
 		}
 

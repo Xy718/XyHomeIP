@@ -2638,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "xyhomeip-ios-app"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "anyhow",
  "cc",
@@ -2656,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "xyhomeip-ios-core"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "anyhow",
  "axum",
@@ -2694,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "xyhomeip-ios-tunnel"
-version = "1.0.9"
+version = "1.0.10"
 dependencies = [
  "anyhow",
  "ipnet",

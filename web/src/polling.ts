@@ -162,6 +162,33 @@ export function mergeMonotonicUpdateStatus(
     return incoming;
   }
 
+  // 0. Daemon version switch barrier: when the backend process has restarted into a different
+  //    version (upgrade or rollback), its in-memory state_seq and pipeline_run_id start over for
+  //    the new process lifetime and must immediately supersede the old daemon's snapshot.
+  if (
+    prev.current_version &&
+    incoming.current_version &&
+    prev.current_version !== incoming.current_version
+  ) {
+    return incoming;
+  }
+
+  // 0b. Post-restart fresh-daemon barrier: once the previous daemon entered "restarting", only a
+  //     newly booted daemon instance can respond with a non-active phase ("idle" / "checking")
+  //     and a reset sequence or cleared pipeline_run_id.
+  if (
+    prev.phase === "restarting" &&
+    !isActiveUpdatePipelinePhase(incoming.phase) &&
+    incoming.phase !== "done" &&
+    incoming.phase !== "error" &&
+    (!incoming.pipeline_run_id ||
+      (typeof prev.state_seq === "number" &&
+        typeof incoming.state_seq === "number" &&
+        incoming.state_seq < prev.state_seq))
+  ) {
+    return incoming;
+  }
+
   // 1. Server-stamped state_seq barrier: drop any snapshot older than what we already rendered.
   if (
     typeof prev.state_seq === "number" &&

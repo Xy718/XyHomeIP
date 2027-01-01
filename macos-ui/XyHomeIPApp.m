@@ -57,6 +57,11 @@
 @property (strong, nonatomic) DraggableWKWebView *webView;
 @property (strong, nonatomic) NSTask *userDaemonTask;
 @property (assign, nonatomic) BOOL didPromptDaemonUpgrade;
+@property (assign, nonatomic) BOOL showingOfflineHTML;
+@property (assign, nonatomic) BOOL restartingApp;
+@property (copy, nonatomic) NSString *launchedBundleVersion;
+@property (copy, nonatomic) NSString *loadedDaemonVersion;
+@property (strong, nonatomic) dispatch_source_t supervisorTimer;
 @end
 
 @implementation AppDelegate
@@ -181,7 +186,9 @@
 }
 
 - (void)ensureDaemonRunning {
-    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.9";
+    NSString *bundleVer = self.launchedBundleVersion.length > 0
+        ? self.launchedBundleVersion
+        : ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.10");
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
@@ -198,6 +205,9 @@
     if (ping) {
         BOOL priv = [ping[@"privileged"] boolValue];
         NSString *ver = [ping[@"version"] isKindOfClass:[NSString class]] ? ping[@"version"] : @"";
+        if (ver.length > 0 && self.loadedDaemonVersion.length == 0) {
+            self.loadedDaemonVersion = ver;
+        }
         if (priv && ![ver isEqualToString:bundleVer] && !self.didPromptDaemonUpgrade) {
             self.didPromptDaemonUpgrade = YES;
             if ([self triggerSilentDaemonReloadSync]) {
@@ -312,6 +322,7 @@
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    self.launchedBundleVersion = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.10";
     BOOL silentLaunch = [[[NSProcessInfo processInfo] arguments] containsObject:@"--silent"];
     [NSApp setActivationPolicy:silentLaunch ? NSApplicationActivationPolicyAccessory : NSApplicationActivationPolicyRegular];
     [self installMainMenuForShortcuts];
@@ -353,9 +364,73 @@
     [self.window.contentView addSubview:self.webView];
 
     [self reloadWebView];
+    [self startDaemonSupervisor];
     if (!silentLaunch) {
         [self showWindow];
     }
+}
+
+- (NSString *)readDiskBundleShortVersion {
+    NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
+    if (![bundlePath.lowercaseString hasSuffix:@".app"]) return @"";
+    NSString *plistPath = [bundlePath stringByAppendingPathComponent:@"Contents/Info.plist"];
+    NSDictionary *dict = [NSDictionary dictionaryWithContentsOfFile:plistPath];
+    NSString *ver = [dict[@"CFBundleShortVersionString"] isKindOfClass:[NSString class]] ? dict[@"CFBundleShortVersionString"] : @"";
+    return [ver stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
+}
+
+- (void)startDaemonSupervisor {
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, q);
+    if (!timer) return;
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), (uint64_t)(4.0 * NSEC_PER_SEC), (uint64_t)(0.5 * NSEC_PER_SEC));
+    __weak typeof(self) weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || strongSelf.restartingApp) return;
+        NSDictionary *ping = [strongSelf pingDaemonInfoSync];
+        if (!ping) return;
+        NSString *ver = [ping[@"version"] isKindOfClass:[NSString class]] ? ping[@"version"] : @"";
+        NSString *diskVer = [strongSelf readDiskBundleShortVersion];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!strongSelf || strongSelf.restartingApp) return;
+            if (diskVer.length > 0 &&
+                strongSelf.launchedBundleVersion.length > 0 &&
+                ![diskVer isEqualToString:strongSelf.launchedBundleVersion] &&
+                (ver.length == 0 || [ver isEqualToString:diskVer])) {
+                const char *guardEnv = getenv("XYHOMEIP_RESTARTED_FOR_VER");
+                NSString *guardedVer = guardEnv ? [NSString stringWithUTF8String:guardEnv] : @"";
+                if (![guardedVer isEqualToString:diskVer]) {
+                    strongSelf.restartingApp = YES;
+                    BOOL wasVis = (strongSelf.window != nil && strongSelf.window.isVisible);
+                    NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
+                    NSTask *relaunch = [[NSTask alloc] init];
+                    relaunch.executableURL = [NSURL fileURLWithPath:@"/usr/bin/open"];
+                    NSMutableArray<NSString *> *openArgs = [NSMutableArray arrayWithArray:@[@"-n", @"-a", bundlePath]];
+                    if (!wasVis) {
+                        [openArgs addObjectsFromArray:@[@"--args", @"--silent"]];
+                    }
+                    relaunch.arguments = openArgs;
+                    NSMutableDictionary<NSString *, NSString *> *env = [NSMutableDictionary dictionaryWithDictionary:[[NSProcessInfo processInfo] environment]];
+                    env[@"XYHOMEIP_RESTARTED_FOR_VER"] = diskVer;
+                    relaunch.environment = env;
+                    [relaunch launchAndReturnError:nil];
+                    [NSApp terminate:nil];
+                    return;
+                }
+            }
+            if (strongSelf.showingOfflineHTML ||
+                (ver.length > 0 && strongSelf.loadedDaemonVersion.length > 0 && ![ver isEqualToString:strongSelf.loadedDaemonVersion])) {
+                strongSelf.loadedDaemonVersion = ver;
+                [strongSelf injectTokenScriptIntoController:strongSelf.webView.configuration.userContentController];
+                [strongSelf reloadWebView];
+            } else if (ver.length > 0 && strongSelf.loadedDaemonVersion.length == 0) {
+                strongSelf.loadedDaemonVersion = ver;
+            }
+        });
+    });
+    self.supervisorTimer = timer;
+    dispatch_resume(timer);
 }
 
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)theApplication hasVisibleWindows:(BOOL)flag {
@@ -884,16 +959,24 @@
 }
 
 - (void)reloadWebView {
-    if (![self pingDaemonSync]) {
+    NSDictionary *ping = [self pingDaemonInfoSync];
+    if (!ping) {
         [self ensureDaemonRunning];
+        ping = [self pingDaemonInfoSync];
     }
-    if ([self pingDaemonSync]) {
+    if (ping) {
+        self.showingOfflineHTML = NO;
+        NSString *ver = [ping[@"version"] isKindOfClass:[NSString class]] ? ping[@"version"] : @"";
+        if (ver.length > 0) {
+            self.loadedDaemonVersion = ver;
+        }
         NSString *panelURL = [[self daemonBaseURL] stringByAppendingString:@"/"];
         [self.webView loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:panelURL]
                                                    cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                timeoutInterval:5.0]];
         return;
     }
+    self.showingOfflineHTML = YES;
     NSString *html = @"<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>XyHomeIP</title>"
         "<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#fafafa;color:#18181b;height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}"
         ".card{max-width:460px;width:100%;background:#fff;border:1px solid #e4e4e7;border-radius:14px;padding:24px}"
