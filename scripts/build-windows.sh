@@ -2,6 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [[ -z "${SDKROOT:-}" ]] && command -v xcrun >/dev/null 2>&1; then
+  RESOLVED_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+  if [[ -n "$RESOLVED_SDK" && -d "$RESOLVED_SDK" ]]; then
+    export SDKROOT="$RESOLVED_SDK"
+  fi
+fi
 VERSION="$(sed -n 's/^const DaemonVersion = "\(.*\)"/\1/p' "$ROOT_DIR/internal/daemon/server.go" | head -n 1)"
 if [[ -z "$VERSION" ]]; then
   echo "Error: failed to read DaemonVersion from internal/daemon/server.go" >&2
@@ -52,17 +58,35 @@ python3 "$ROOT_DIR/scripts/gen-win-syso.py" \
   --setup-syso "$WIN_SYSO_SETUP"
 
 echo "[3/6] Preparing traffic-box.exe, official sing-box v${SINGBOX_VERSION}, and signed wintun.dll v${WINTUN_VERSION}..."
+TRAFFICBOX_TAG="${TRAFFIC_BOX_TAG:-v1.0.8}"
+TRAFFICBOX_REPO="${TRAFFIC_BOX_REPO:-Xy718/traffic-box}"
+TRAFFICBOX_CACHE_DIR="$ROOT_DIR/.cache/traffic-box-windows"
 TRAFFICBOX_WIN_SRC="${TRAFFIC_BOX_WIN_BIN:-}"
 if [[ -z "$TRAFFICBOX_WIN_SRC" ]]; then
   for candidate in \
     "$ROOT_DIR/../traffic-box/target/x86_64-pc-windows-gnu/release/traffic-box.exe" \
     "$ROOT_DIR/../traffic-box/target/x86_64-pc-windows-msvc/release/traffic-box.exe" \
-    "$ROOT_DIR/.cache/traffic-box-windows/traffic-box.exe"; do
+    "$TRAFFICBOX_CACHE_DIR/traffic-box.exe"; do
     if [[ -f "$candidate" ]]; then
       TRAFFICBOX_WIN_SRC="$candidate"
       break
     fi
   done
+fi
+if [[ -z "$TRAFFICBOX_WIN_SRC" || ! -f "$TRAFFICBOX_WIN_SRC" ]]; then
+  mkdir -p "$TRAFFICBOX_CACHE_DIR"
+  TB_TMP="$(mktemp -d /tmp/xyhomeip-tb-dl.XXXXXX)"
+  if curl -fL "https://github.com/${TRAFFICBOX_REPO}/releases/download/${TRAFFICBOX_TAG}/traffic-box-${TRAFFICBOX_TAG}-windows-amd64.exe" \
+    -o "$TB_TMP/traffic-box.exe" 2>/dev/null && [[ -s "$TB_TMP/traffic-box.exe" ]]; then
+    cp "$TB_TMP/traffic-box.exe" "$TRAFFICBOX_CACHE_DIR/traffic-box.exe"
+    TRAFFICBOX_WIN_SRC="$TRAFFICBOX_CACHE_DIR/traffic-box.exe"
+  elif command -v gh >/dev/null 2>&1 && gh release download "$TRAFFICBOX_TAG" -R "$TRAFFICBOX_REPO" \
+    -p "traffic-box-${TRAFFICBOX_TAG}-windows-amd64.exe" \
+    -D "$TB_TMP"; then
+    cp "$TB_TMP/traffic-box-${TRAFFICBOX_TAG}-windows-amd64.exe" "$TRAFFICBOX_CACHE_DIR/traffic-box.exe"
+    TRAFFICBOX_WIN_SRC="$TRAFFICBOX_CACHE_DIR/traffic-box.exe"
+  fi
+  rm -rf "$TB_TMP"
 fi
 if [[ -z "$TRAFFICBOX_WIN_SRC" || ! -f "$TRAFFICBOX_WIN_SRC" ]]; then
   echo "Error: traffic-box.exe not found (set TRAFFIC_BOX_WIN_BIN or build ../traffic-box for x86_64-pc-windows-gnu)" >&2
@@ -82,18 +106,24 @@ cp "$WINTUN_CACHE_DIR/wintun.dll" "$STAGE_ROOT/XyHomeIP/wintun.dll"
 if [[ ! -f "$CACHE_DIR/sing-box.exe" ]]; then
   SB_ARCHIVE="$CACHE_DIR/sing-box-${SINGBOX_VERSION}-windows-amd64.zip"
   rm -f "$SB_ARCHIVE"
-  if command -v gh >/dev/null 2>&1; then
-    gh release download "v${SINGBOX_VERSION}" -R SagerNet/sing-box \
-      -p "sing-box-${SINGBOX_VERSION}-windows-amd64.zip" \
-      -D "$CACHE_DIR"
-  else
-    curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-windows-amd64.zip" \
-      -o "$SB_ARCHIVE"
-  fi
+  curl -fL "https://github.com/SagerNet/sing-box/releases/download/v${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-windows-amd64.zip" \
+    -o "$SB_ARCHIVE"
   unzip -q -j "$SB_ARCHIVE" "*/sing-box.exe" -d "$CACHE_DIR"
   rm -f "$SB_ARCHIVE"
 fi
 cp "$CACHE_DIR/sing-box.exe" "$STAGE_ROOT/XyHomeIP/sing-box.exe"
+
+echo "[3.5/6] Staging signed OpenVPN 2.6 Windows engine (xyhomeip-openvpn.exe + runtime DLLs)..."
+bash "$ROOT_DIR/scripts/stage-openvpn.sh" windows
+OPENVPN_VERSION="${OPENVPN_VERSION:-2.6.12}"
+OPENVPN_WIN_DIR="$ROOT_DIR/.cache/openvpn-windows-${OPENVPN_VERSION}"
+for f in xyhomeip-openvpn.exe libssl-3-x64.dll libcrypto-3-x64.dll libpkcs11-helper-1.dll vcruntime140.dll legacy.dll; do
+  if [[ ! -f "$OPENVPN_WIN_DIR/$f" ]]; then
+    echo "Error: required Windows OpenVPN runtime file missing: $OPENVPN_WIN_DIR/$f" >&2
+    exit 1
+  fi
+  cp "$OPENVPN_WIN_DIR/$f" "$STAGE_ROOT/XyHomeIP/$f"
+done
 
 echo "[4/6] Cross-compiling Windows daemon (xyhomeipd.exe) & System Tray UI (XyHomeIP.exe)..."
 cd "$ROOT_DIR"

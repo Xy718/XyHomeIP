@@ -181,7 +181,7 @@
 }
 
 - (void)ensureDaemonRunning {
-    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.6";
+    NSString *bundleVer = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.7";
     BOOL hasLaunchDaemon = [[NSFileManager defaultManager] fileExistsAtPath:@"/Library/LaunchDaemons/com.xyhomeip.daemon.plist"];
     NSDictionary *ping = [self pingDaemonInfoSync];
     if (!ping && hasLaunchDaemon) {
@@ -452,6 +452,33 @@
     [self postDaemonJSON:@"/api/toggle" bodyObj:@{@"enabled": @(next)}];
 }
 
+- (void)traySelectResidentialMode:(NSMenuItem *)sender {
+    NSString *mode = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : @"series";
+    [self postDaemonJSON:@"/api/toggle" bodyObj:@{@"residential_mode": mode}];
+}
+
+- (void)trayToggleOpenVPN:(NSMenuItem *)sender {
+    BOOL isPriv = [sender.representedObject[@"privileged"] boolValue];
+    BOOL curEnabled = [sender.representedObject[@"ovpn_enabled"] boolValue];
+    NSInteger profCount = [sender.representedObject[@"ovpn_profile_count"] integerValue];
+    if (!curEnabled && profCount <= 0) {
+        [self showWindow];
+        return;
+    }
+    if (!curEnabled && !isPriv) {
+        [self showWindow];
+        [self performPrivilegeChange:YES];
+        return;
+    }
+    [self postDaemonJSON:@"/api/openvpn" bodyObj:@{@"enabled": @(!curEnabled)}];
+}
+
+- (void)traySelectOpenVPNProfile:(NSMenuItem *)sender {
+    NSString *pid = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : @"";
+    if (pid.length == 0) return;
+    [self postDaemonJSON:@"/api/openvpn" bodyObj:@{@"active_profile_id": pid, @"enabled": @(YES)}];
+}
+
 - (void)traySelectEngineCore:(NSMenuItem *)sender {
     NSString *core = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : @"traffic-box";
     [self postDaemonJSON:@"/api/settings" bodyObj:@{@"engine_core": core}];
@@ -481,7 +508,17 @@
         NSString *clashMode = [st[@"clash_mode"] isKindOfClass:[NSString class]] ? st[@"clash_mode"] : @"rule";
         NSString *activeNode = [st[@"clash_active_node"] isKindOfClass:[NSString class]] ? st[@"clash_active_node"] : @"";
         BOOL resEnabled = [st[@"res_enabled"] boolValue];
+        NSString *resMode = [st[@"res_mode"] isKindOfClass:[NSString class]] ? st[@"res_mode"] : @"series";
+        NSString *resGlobalName = [st[@"res_global_proxy_name"] isKindOfClass:[NSString class]] ? st[@"res_global_proxy_name"] : @"";
+        NSInteger resProxyCount = [st[@"res_proxy_count"] respondsToSelector:@selector(integerValue)] ? [st[@"res_proxy_count"] integerValue] : 0;
         NSInteger seriesCount = [st[@"enabled_series_count"] respondsToSelector:@selector(integerValue)] ? [st[@"enabled_series_count"] integerValue] : 0;
+        BOOL ovpnEnabled = [st[@"ovpn_enabled"] boolValue];
+        NSString *ovpnState = [st[@"ovpn_state"] isKindOfClass:[NSString class]] ? st[@"ovpn_state"] : @"disconnected";
+        NSString *ovpnActiveID = [st[@"ovpn_active_id"] isKindOfClass:[NSString class]] ? st[@"ovpn_active_id"] : @"";
+        NSString *ovpnActiveName = [st[@"ovpn_active_name"] isKindOfClass:[NSString class]] ? st[@"ovpn_active_name"] : @"";
+        NSString *ovpnVIP = [st[@"ovpn_virtual_ip"] isKindOfClass:[NSString class]] ? st[@"ovpn_virtual_ip"] : @"";
+        NSInteger ovpnProfCount = [st[@"ovpn_profile_count"] respondsToSelector:@selector(integerValue)] ? [st[@"ovpn_profile_count"] integerValue] : 0;
+        NSArray *ovpnProfiles = [st[@"ovpn_profiles"] isKindOfClass:[NSArray class]] ? st[@"ovpn_profiles"] : @[];
         NSInteger dispPort = [st[@"dispatcher_port"] respondsToSelector:@selector(integerValue)] ? [st[@"dispatcher_port"] integerValue] : 22900;
         NSString *engineCore = [st[@"engine_core"] isKindOfClass:[NSString class]] ? st[@"engine_core"] : @"traffic-box";
         NSString *tbVer = [st[@"traffic_box_version"] isKindOfClass:[NSString class]] ? st[@"traffic_box_version"] : @"";
@@ -505,12 +542,37 @@
             sum1.enabled = NO;
             [menu addItem:sum1];
 
-            NSString *resSummary = resEnabled
-                ? [NSString stringWithFormat:@"家宽模板: 已开启 (%ld 个生效)", (long)seriesCount]
-                : @"家宽模板: 已关闭";
+            NSString *resSummary = @"家宽锁定: 已关闭";
+            if (resEnabled) {
+                if ([resMode isEqualToString:@"global"]) {
+                    resSummary = resGlobalName.length > 0
+                        ? [NSString stringWithFormat:@"家宽锁定: 全局 / %@", resGlobalName]
+                        : @"家宽锁定: 全局模式";
+                } else {
+                    resSummary = [NSString stringWithFormat:@"家宽锁定: 模板分流 / %ld 个生效", (long)seriesCount];
+                }
+            }
             NSMenuItem *sum2 = [[NSMenuItem alloc] initWithTitle:resSummary action:nil keyEquivalent:@""];
             sum2.enabled = NO;
             [menu addItem:sum2];
+
+            if (ovpnProfCount > 0 || ovpnEnabled) {
+                NSString *ovpnSummary = @"内网专网: 已关闭";
+                if (ovpnEnabled) {
+                    if ([ovpnState isEqualToString:@"connected"]) {
+                        ovpnSummary = ovpnVIP.length > 0
+                            ? [NSString stringWithFormat:@"内网专网: 已连接 / %@", ovpnVIP]
+                            : [NSString stringWithFormat:@"内网专网: 已连接 / %@", ovpnActiveName ?: @"在线"];
+                    } else if ([ovpnState isEqualToString:@"connecting"] || [ovpnState isEqualToString:@"reconnecting"]) {
+                        ovpnSummary = @"内网专网: 连接中";
+                    } else if ([ovpnState isEqualToString:@"auth_failed"] || [ovpnState isEqualToString:@"error"]) {
+                        ovpnSummary = @"内网专网: 连接异常";
+                    }
+                }
+                NSMenuItem *sum3 = [[NSMenuItem alloc] initWithTitle:ovpnSummary action:nil keyEquivalent:@""];
+                sum3.enabled = NO;
+                [menu addItem:sum3];
+            }
         }
 
         [menu addItem:[NSMenuItem separatorItem]];
@@ -556,11 +618,64 @@
         modeRoot.submenu = modeSub;
         [menu addItem:modeRoot];
 
-        NSMenuItem *resItem = [[NSMenuItem alloc] initWithTitle:@"家宽模板锁定" action:@selector(trayToggleResidential:) keyEquivalent:@""];
+        NSMenuItem *resItem = [[NSMenuItem alloc] initWithTitle:@"家宽锁定总开关" action:@selector(trayToggleResidential:) keyEquivalent:@""];
         resItem.target = self;
         resItem.enabled = hasState;
         resItem.state = resEnabled ? NSControlStateValueOn : NSControlStateValueOff;
         [menu addItem:resItem];
+
+        NSMenuItem *resModeRoot = [[NSMenuItem alloc] initWithTitle:@"家宽分流模式" action:nil keyEquivalent:@""];
+        NSMenu *resModeSub = [[NSMenu alloc] init];
+        resModeSub.autoenablesItems = NO;
+        NSArray<NSDictionary *> *resModes = @[
+            @{@"id": @"series", @"title": @"按模板分流", @"avail": @(YES)},
+            @{@"id": @"global", @"title": @"全局家宽模式", @"avail": @(resProxyCount > 0)}
+        ];
+        for (NSDictionary *rm in resModes) {
+            NSMenuItem *rmi = [[NSMenuItem alloc] initWithTitle:rm[@"title"] action:@selector(traySelectResidentialMode:) keyEquivalent:@""];
+            rmi.target = self;
+            rmi.enabled = hasState && [rm[@"avail"] boolValue];
+            rmi.representedObject = rm[@"id"];
+            rmi.state = [resMode isEqualToString:rm[@"id"]] ? NSControlStateValueOn : NSControlStateValueOff;
+            [resModeSub addItem:rmi];
+        }
+        resModeRoot.submenu = resModeSub;
+        [menu addItem:resModeRoot];
+
+        NSString *ovpnToggleTitle = ovpnProfCount > 0
+            ? (priv ? @"内网专网连接" : @"内网专网连接 / 需授权")
+            : @"内网专网连接 / 待导入";
+        NSMenuItem *ovpnItem = [[NSMenuItem alloc] initWithTitle:ovpnToggleTitle action:@selector(trayToggleOpenVPN:) keyEquivalent:@""];
+        ovpnItem.target = self;
+        ovpnItem.enabled = hasState;
+        ovpnItem.representedObject = @{
+            @"privileged": @(priv),
+            @"ovpn_enabled": @(ovpnEnabled),
+            @"ovpn_profile_count": @(ovpnProfCount)
+        };
+        ovpnItem.state = (ovpnEnabled && ovpnProfCount > 0) ? NSControlStateValueOn : NSControlStateValueOff;
+        [menu addItem:ovpnItem];
+
+        if (ovpnProfiles.count > 1) {
+            NSMenuItem *ovpnProfRoot = [[NSMenuItem alloc] initWithTitle:@"切换专网配置" action:nil keyEquivalent:@""];
+            NSMenu *ovpnProfSub = [[NSMenu alloc] init];
+            ovpnProfSub.autoenablesItems = NO;
+            for (id rawProf in ovpnProfiles) {
+                if (![rawProf isKindOfClass:[NSDictionary class]]) continue;
+                NSDictionary *pd = (NSDictionary *)rawProf;
+                NSString *pid = [pd[@"id"] isKindOfClass:[NSString class]] ? pd[@"id"] : @"";
+                NSString *pname = [pd[@"name"] isKindOfClass:[NSString class]] ? pd[@"name"] : pid;
+                if (pid.length == 0) continue;
+                NSMenuItem *pi = [[NSMenuItem alloc] initWithTitle:pname action:@selector(traySelectOpenVPNProfile:) keyEquivalent:@""];
+                pi.target = self;
+                pi.enabled = hasState && priv;
+                pi.representedObject = pid;
+                pi.state = [ovpnActiveID isEqualToString:pid] ? NSControlStateValueOn : NSControlStateValueOff;
+                [ovpnProfSub addItem:pi];
+            }
+            ovpnProfRoot.submenu = ovpnProfSub;
+            [menu addItem:ovpnProfRoot];
+        }
 
         NSMenuItem *coreRoot = [[NSMenuItem alloc] initWithTitle:@"代理内核" action:nil keyEquivalent:@""];
         NSMenu *coreSub = [[NSMenu alloc] init];

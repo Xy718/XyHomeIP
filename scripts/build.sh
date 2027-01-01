@@ -3,6 +3,12 @@ set -euo pipefail
 
 export MACOSX_DEPLOYMENT_TARGET="14.0"
 MIN_MACOS_FLAG="-mmacosx-version-min=14.0"
+if [[ -z "${SDKROOT:-}" ]] && command -v xcrun >/dev/null 2>&1; then
+  RESOLVED_SDK="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+  if [[ -n "$RESOLVED_SDK" && -d "$RESOLVED_SDK" ]]; then
+    export SDKROOT="$RESOLVED_SDK"
+  fi
+fi
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DIST_APP="$ROOT_DIR/dist/XyHomeIP.app"
@@ -45,7 +51,16 @@ clang -arch arm64 -O2 -fobjc-arc "$MIN_MACOS_FLAG" -Werror=unguarded-availabilit
   "$ROOT_DIR/macos-ui/XyHomeIPApp.m" \
   -o "$MACOS_DIR/XyHomeIP"
 
-echo "[5/5] Bundling traffic-box & sing-box kernels + ad-hoc signing..."
+echo "[5/5] Bundling traffic-box, sing-box & OpenVPN engines + ad-hoc signing..."
+bash "$ROOT_DIR/scripts/stage-openvpn.sh" macos
+OPENVPN_VERSION="${OPENVPN_VERSION:-2.6.12}"
+OPENVPN_MAC_SRC="$ROOT_DIR/.cache/openvpn-macos-${OPENVPN_VERSION}/xyhomeip-openvpn"
+if [[ ! -x "$OPENVPN_MAC_SRC" ]]; then
+  echo "Error: staged xyhomeip-openvpn binary missing at $OPENVPN_MAC_SRC" >&2
+  exit 1
+fi
+cp "$OPENVPN_MAC_SRC" "$MACOS_DIR/xyhomeip-openvpn"
+chmod +x "$MACOS_DIR/xyhomeip-openvpn"
 TRAFFICBOX_SRC="${TRAFFIC_BOX_BIN:-}"
 if [[ -z "$TRAFFICBOX_SRC" ]]; then
   for candidate in \
@@ -109,6 +124,7 @@ fi
 
 xattr -cr "$DIST_APP" 2>/dev/null || true
 codesign --force --sign - "$MACOS_DIR/xyhomeipd"
+codesign --force --sign - "$MACOS_DIR/xyhomeip-openvpn"
 if [[ -f "$MACOS_DIR/traffic-box" ]]; then
   codesign --force --sign - "$MACOS_DIR/traffic-box"
 fi
@@ -117,7 +133,7 @@ if [[ -f "$MACOS_DIR/sing-box" ]]; then
 fi
 codesign --force --deep --sign - "$DIST_APP"
 
-for bin in "$MACOS_DIR/XyHomeIP" "$MACOS_DIR/xyhomeipd"; do
+for bin in "$MACOS_DIR/XyHomeIP" "$MACOS_DIR/xyhomeipd" "$MACOS_DIR/xyhomeip-openvpn"; do
   if ! otool -l "$bin" | grep -A 4 "LC_BUILD_VERSION" | grep -q "minos 14.0"; then
     echo "Error: $bin does not carry minos 14.0 deployment target" >&2
     exit 1

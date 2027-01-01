@@ -25,11 +25,12 @@ import (
 	"xy-home-ip/internal/intercept"
 	"xy-home-ip/internal/model"
 	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/openvpn"
 	"xy-home-ip/internal/procmap"
 	"xy-home-ip/internal/singbox"
 )
 
-const DaemonVersion = "1.0.6"
+const DaemonVersion = "1.0.7"
 const DaemonAppID = "xyhomeip"
 
 func defaultPhysNICFallback() string {
@@ -46,13 +47,15 @@ type clashQuarantineEntry struct {
 }
 
 type Server struct {
-	store      *model.Store
-	sb         *singbox.Manager
-	pf         *intercept.PFManager
-	disp       *intercept.Dispatcher
-	bridge     *intercept.SNIBridge
-	userHome   string
-	privileged bool
+	store           *model.Store
+	sb              *singbox.Manager
+	ovpn            *openvpn.Manager
+	pf              *intercept.PFManager
+	disp            *intercept.Dispatcher
+	bridge          *intercept.SNIBridge
+	userHome        string
+	privileged      bool
+	disableSysProxy bool
 
 	mu                  sync.Mutex
 	reconcileMu         sync.Mutex
@@ -93,13 +96,14 @@ func NewServer(store *model.Store, singboxBin, userHome string) *Server {
 	})
 	bridge.SetDispatcher(disp)
 	s := &Server{
-		store:       store,
-		sb:          sb,
-		pf:          intercept.NewPFManager(),
-		disp:        disp,
-		bridge:      bridge,
-		userHome:    userHome,
-		privileged:  priv,
+		store:             store,
+		sb:                sb,
+		pf:                intercept.NewPFManager(),
+		disp:              disp,
+		bridge:            bridge,
+		userHome:          userHome,
+		privileged:        priv,
+		disableSysProxy:   os.Getenv("XYHOMEIP_NO_SYSPROXY") == "1",
 		seenConnIDs:       map[string]int64{},
 		monitor:           newMonitorTracker(),
 		autoTransitWakeCh: make(chan struct{}, 1),
@@ -109,15 +113,118 @@ func NewServer(store *model.Store, singboxBin, userHome string) *Server {
 		stopCh:            make(chan struct{}),
 	}
 	s.updater = newUpdater(s)
+	s.ovpn = openvpn.NewManager(store, singboxBin, priv, func() {
+		_ = s.Reconcile()
+		s.disp.ClosePassthroughConnections()
+	})
 	disp.SetShortPassthroughHandler(s.handleShortPassthrough)
 	disp.SetHealthChangeHandler(s.syncSeriesFailoverState)
 	return s
 }
 
+func (s *Server) SetDisableSystemProxy(disable bool) {
+	s.disableSysProxy = disable
+}
+
+// StartDispatcherOnlyForTest starts the local Dispatcher listener using the current store config without launching a kernel binary.
+func (s *Server) StartDispatcherOnlyForTest() error {
+	cfg := s.store.Snapshot()
+	if err := s.disp.Start(cfg.DispatcherPort); err != nil {
+		return err
+	}
+	s.SyncDispatcherForTest()
+	return nil
+}
+
+// SyncDispatcherForTest synchronizes Dispatcher routing state from store config in unit tests.
+func (s *Server) SyncDispatcherForTest() {
+	cfg := s.store.Snapshot()
+	model.NormalizeClashConfig(&cfg.Clash)
+	model.NormalizeGlobalResidential(&cfg)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	if s.ovpn != nil {
+		_ = s.ovpn.Apply(cfg)
+	}
+	bypassEntries := model.EffectiveBypassEntries(cfg)
+	bypassDomains, bypassCIDRs := model.SplitBypassDomainsAndCIDRs(bypassEntries)
+	globalResMode := cfg.Enabled && model.EffectiveResidentialMode(cfg) == model.ResidentialModeGlobal
+	priID, bakID, failMode, hasTarget := model.ResolveGlobalResidentialSelection(cfg)
+	var effApps []model.AppRule
+	var domGroups []model.DomainRuleGroup
+	if cfg.Enabled && !globalResMode {
+		effApps = model.EffectiveAppRules(cfg)
+		domGroups = model.EffectiveDomainRules(cfg)
+	}
+	s.disp.SetCustomRules(cfg.Clash.CustomRules)
+	s.disp.SetCNDomains(model.ToASCIIDomainSlice(model.EffectiveCNDomains(cfg.Clash)))
+	s.disp.SetBypassDomains(bypassDomains)
+	s.disp.SetBypassCIDRs(bypassCIDRs)
+	s.disp.SetBypassApps(cfg.BypassApps)
+	if s.ovpn != nil {
+		if vt, _, ok := s.ovpn.ActiveVPNTunnelInfo(); ok {
+			s.disp.SetVPNTunnels([]netenv.VPNTunnelInfo{vt})
+		} else {
+			s.disp.SetVPNTunnels(nil)
+		}
+	}
+	s.disp.SetGlobalResidential(globalResMode && hasTarget, priID, bakID, failMode)
+	upPort := 0
+	if cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0 {
+		upPort = cfg.Clash.ListenPort
+	}
+	s.disp.UpdateRouting(effApps, domGroups, cfg.Proxies, upPort, upPort, false)
+}
+
+func clashTransitNeeded(cfg model.AppConfig) bool {
+	if !cfg.Enabled || len(cfg.Clash.Nodes) == 0 || len(cfg.Proxies) == 0 {
+		return false
+	}
+	proxyByID := make(map[string]model.ResidentialProxy, len(cfg.Proxies))
+	for _, p := range cfg.Proxies {
+		proxyByID[p.ID] = p
+	}
+	usesClash := func(id string) bool {
+		if p, ok := proxyByID[id]; ok {
+			return model.EffectiveTransitMode(p) == model.TransitModeClash
+		}
+		return false
+	}
+	if model.EffectiveResidentialMode(cfg) == model.ResidentialModeGlobal {
+		priID, bakID, _, ok := model.ResolveGlobalResidentialSelection(cfg)
+		return ok && (usesClash(priID) || (bakID != "" && usesClash(bakID)))
+	}
+	for _, ser := range cfg.Series {
+		if !ser.Enabled {
+			continue
+		}
+		if usesClash(ser.ProxyID) || (ser.BackupProxyID != "" && usesClash(ser.BackupProxyID)) {
+			return true
+		}
+	}
+	for _, r := range cfg.Rules {
+		if r.Enabled && usesClash(r.ProxyID) {
+			return true
+		}
+	}
+	return false
+}
+
+func clashAutoPatrolNeeded(cfg model.AppConfig) bool {
+	if len(cfg.Clash.Nodes) == 0 || !model.IsClashAutoSelected(cfg.Clash) {
+		return false
+	}
+	if cfg.Clash.Enabled && cfg.Clash.Mode != "direct" {
+		return true
+	}
+	return clashTransitNeeded(cfg)
+}
+
 func (s *Server) syncSeriesFailoverState() {
 	cfg := s.store.Snapshot()
 	hasClash := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
-	s.sb.SyncSeriesFailovers(cfg.Series, cfg.Proxies, s.disp.UnhealthyProxySet(), hasClash)
+	unhealthy := s.disp.UnhealthyProxySet()
+	s.sb.SyncSeriesFailovers(cfg.Series, cfg.Proxies, unhealthy, hasClash)
+	s.sb.SyncGlobalResidentialFailover(cfg, unhealthy, hasClash)
 }
 
 func (s *Server) Updater() *Updater {
@@ -564,7 +671,7 @@ func (s *Server) ActiveClashQuarantinedNodeCount(nodes []model.ClashNode, nowUni
 func (s *Server) clashAutoRefreshLoop() {
 	initWait := 2500 * time.Millisecond
 	snap0 := s.store.Snapshot()
-	if snap0.Clash.Enabled && snap0.Clash.Mode != "direct" && model.IsClashAutoSelected(snap0.Clash) && snap0.Clash.AutoNodeID == "" {
+	if clashAutoPatrolNeeded(snap0) && snap0.Clash.AutoNodeID == "" {
 		initWait = 1000 * time.Millisecond
 	}
 	select {
@@ -584,7 +691,7 @@ func (s *Server) clashAutoRefreshLoop() {
 		case <-ticker.C:
 		}
 		snap := s.store.Snapshot()
-		if !snap.Clash.Enabled || snap.Clash.Mode == "direct" || !model.IsClashAutoSelected(snap.Clash) || len(snap.Clash.Nodes) == 0 {
+		if !clashAutoPatrolNeeded(snap) {
 			continue
 		}
 		intervalSec := int64(clashAutoPatrolIntervalSec)
@@ -599,7 +706,7 @@ func (s *Server) clashAutoRefreshLoop() {
 
 func (s *Server) runSilentAutoClashPatrol() {
 	snap := s.store.Snapshot()
-	if !snap.Clash.Enabled || snap.Clash.Mode == "direct" || !model.IsClashAutoSelected(snap.Clash) || len(snap.Clash.Nodes) == 0 || !s.sb.Running() {
+	if !clashAutoPatrolNeeded(snap) || !s.sb.Running() {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -625,7 +732,7 @@ func (s *Server) triggerAutoClashAsync(force bool) {
 func (s *Server) switchToWarmClashBackup(failedNodeID string) (model.ClashNode, bool) {
 	snap := s.store.Snapshot()
 	model.NormalizeClashConfig(&snap.Clash)
-	if !snap.Clash.Enabled || !model.IsClashAutoSelected(snap.Clash) || len(snap.Clash.Nodes) == 0 {
+	if !clashAutoPatrolNeeded(snap) {
 		return model.ClashNode{}, false
 	}
 
@@ -707,7 +814,7 @@ func (s *Server) switchToWarmClashBackup(failedNodeID string) (model.ClashNode, 
 // Phase A quarantines the broken gateway and immediately switches to a warm backup (<50ms); Phase B runs a full dual-HTTPS probe.
 func (s *Server) healAutoClashOnFailure(failedNodeID, _ string) {
 	snap := s.store.Snapshot()
-	if !snap.Clash.Enabled || snap.Clash.Mode == "direct" || !model.IsClashAutoSelected(snap.Clash) || len(snap.Clash.Nodes) == 0 {
+	if !clashAutoPatrolNeeded(snap) {
 		return
 	}
 	if failedNodeID == "" {
@@ -863,7 +970,7 @@ func (s *Server) Shutdown() {
 	default:
 		close(s.stopCh)
 	}
-	if s.privileged || runtime.GOOS == "windows" {
+	if !s.disableSysProxy && (s.privileged || runtime.GOOS == "windows") {
 		if ok, _ := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax); ok {
 			_ = netenv.SetMacOSSystemProxy(false, "", 0)
 		}
@@ -874,6 +981,9 @@ func (s *Server) Shutdown() {
 	s.pf.Teardown()
 	s.disp.Stop()
 	s.bridge.Stop()
+	if s.ovpn != nil {
+		s.ovpn.Stop()
+	}
 	s.sb.Stop()
 }
 
@@ -947,10 +1057,18 @@ func (s *Server) Reconcile() error {
 
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
+	model.NormalizeGlobalResidential(&cfg)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	if s.ovpn != nil {
+		_ = s.ovpn.Apply(cfg)
+	}
 	bypassEntries := model.EffectiveBypassEntries(cfg)
-	bypassDomains, _ := model.SplitBypassDomainsAndCIDRs(bypassEntries)
+	bypassDomains, bypassCIDRs := model.SplitBypassDomainsAndCIDRs(bypassEntries)
 	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
-	wantOwnSysProxy := clashActive && cfg.Clash.SetSystemProxy
+	globalResMode := cfg.Enabled && model.EffectiveResidentialMode(cfg) == model.ResidentialModeGlobal
+	globalPriID, globalBakID, globalFailMode, hasGlobalResTarget := model.ResolveGlobalResidentialSelection(cfg)
+	globalResActive := globalResMode && hasGlobalResTarget
+	wantOwnSysProxy := (clashActive || globalResActive) && cfg.Clash.SetSystemProxy
 
 	if s.disp.Port() != cfg.DispatcherPort && !singbox.IsLoopbackPortFree(cfg.DispatcherPort) {
 		pickedDisp := singbox.PickFreeLoopbackPort(cfg.DispatcherPort, map[int]bool{model.DefaultControlPort: true})
@@ -961,11 +1079,12 @@ func (s *Server) Reconcile() error {
 			}); uErr == nil {
 				cfg = updated
 				model.NormalizeClashConfig(&cfg.Clash)
+				model.NormalizeGlobalResidential(&cfg)
 			}
 		}
 	}
 
-	if s.privileged || runtime.GOOS == "windows" {
+	if !s.disableSysProxy && (s.privileged || runtime.GOOS == "windows") {
 		if wantOwnSysProxy {
 			_ = netenv.SetMacOSSystemProxy(
 				true,
@@ -978,7 +1097,7 @@ func (s *Server) Reconcile() error {
 		}
 	}
 
-	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
+	env := s.detectEnvWithManagedOpenVPN()
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		prevNIC := s.lastPhysicalNIC
@@ -991,6 +1110,9 @@ func (s *Server) Reconcile() error {
 			s.wakeDirectDNSLoop()
 			s.lastAutoClashUnix.Store(0)
 			s.wakeAutoClashLoop()
+			if s.ovpn != nil {
+				s.ovpn.TriggerReconnect()
+			}
 		}
 	}
 	env.DirectDoHUnreachable = s.dohUnreachable.Load()
@@ -1007,7 +1129,7 @@ func (s *Server) Reconcile() error {
 
 	var effApps []model.AppRule
 	var domGroups []model.DomainRuleGroup
-	if cfg.Enabled {
+	if cfg.Enabled && !globalResMode {
 		effApps = model.EffectiveAppRules(cfg)
 		domGroups = model.EffectiveDomainRules(cfg)
 	}
@@ -1055,6 +1177,10 @@ func (s *Server) Reconcile() error {
 			upHTTP = cfg.Clash.ListenPort
 			upSOCKS = cfg.Clash.ListenPort
 		}
+	} else if globalResActive && wantOwnSysProxy {
+		wantPF = false
+		upHTTP = 0
+		upSOCKS = 0
 	} else {
 		wantPF = s.privileged && hasActiveRes && (env.SystemProxy.HTTPPort > 0 || env.SystemProxy.SOCKSPort > 0)
 		upHTTP = env.SystemProxy.HTTPPort
@@ -1068,10 +1194,15 @@ func (s *Server) Reconcile() error {
 	s.disp.SetCustomRules(cfg.Clash.CustomRules)
 	s.disp.SetCNDomains(model.ToASCIIDomainSlice(model.EffectiveCNDomains(cfg.Clash)))
 	s.disp.SetBypassDomains(bypassDomains)
+	s.disp.SetBypassCIDRs(bypassCIDRs)
 	s.disp.SetBypassApps(cfg.BypassApps)
+	s.disp.SetVPNTunnels(env.VPNTunnels)
 	s.disp.SetPhysicalInterface(env.PhysicalInterface)
+	s.disp.SetGlobalResidential(globalResActive, globalPriID, globalBakID, globalFailMode)
 	s.disp.UpdateRouting(effApps, domGroups, cfg.Proxies, upHTTP, upSOCKS, wantPF && s.pf.Active())
-	s.sb.SyncSeriesFailovers(cfg.Series, cfg.Proxies, s.disp.UnhealthyProxySet(), clashActive)
+	unhealthy := s.disp.UnhealthyProxySet()
+	s.sb.SyncSeriesFailovers(cfg.Series, cfg.Proxies, unhealthy, clashActive)
+	s.sb.SyncGlobalResidentialFailover(cfg, unhealthy, clashActive)
 	s.setLastError("")
 	if tunStartErr != nil {
 		return fmt.Errorf("TUN 模式开启失败：%w", tunStartErr)
@@ -1095,6 +1226,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/proxies/transit", s.auth(s.handleProxiesTransit))
 	mux.HandleFunc("/api/proxies/auto-transit", s.auth(s.handleAutoTransit))
 	mux.HandleFunc("/api/proxies/optimize-transit", s.auth(s.handleOptimizeTransit))
+	mux.HandleFunc("/api/openvpn", s.auth(s.handleOpenVPN))
 	mux.HandleFunc("/api/simulate", s.auth(s.handleSimulateRoute))
 	mux.HandleFunc("/api/rules", s.auth(s.handleRules))
 	mux.HandleFunc("/api/series", s.auth(s.handleSeries))
@@ -1243,10 +1375,37 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
+	model.NormalizeGlobalResidential(&cfg)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	var ovpnSt model.OpenVPNRuntimeStatus
+	if s.ovpn != nil {
+		ovpnSt = s.ovpn.Status(cfg)
+	}
+	var ovpnProfiles []map[string]any
+	for _, p := range cfg.OpenVPN.Profiles {
+		ovpnProfiles = append(ovpnProfiles, map[string]any{
+			"id":     p.ID,
+			"name":   p.Name,
+			"server": p.Server,
+		})
+	}
 	enabledSeries := 0
 	for _, ser := range cfg.Series {
 		if ser.Enabled {
 			enabledSeries++
+		}
+	}
+	resMode := model.EffectiveResidentialMode(cfg)
+	var resGlobalProxyName string
+	if priID, bakID, _, ok := model.ResolveGlobalResidentialSelection(cfg); ok {
+		proxyMap := make(map[string]model.ResidentialProxy, len(cfg.Proxies))
+		for _, p := range cfg.Proxies {
+			proxyMap[p.ID] = p
+		}
+		if cands := s.disp.ResolveResidentialCandidates(proxyMap, priID, bakID); len(cands) > 0 {
+			resGlobalProxyName = cands[0].Name
+		} else if p, okP := proxyMap[priID]; okP {
+			resGlobalProxyName = p.Name
 		}
 	}
 	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
@@ -1283,6 +1442,9 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 		"traffic_box_available": tbAvail,
 		"sing_box_available":    sbAvail,
 		"res_enabled":           cfg.Enabled,
+		"res_mode":              resMode,
+		"res_global_proxy_name": resGlobalProxyName,
+		"res_proxy_count":       len(cfg.Proxies),
 		"enabled_series_count":  enabledSeries,
 		"tun_enabled":           cfg.TunEnabled,
 		"tun_active":            tunActive,
@@ -1291,6 +1453,13 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 		"clash_node_count":      len(cfg.Clash.Nodes),
 		"clash_active_node":     activeNode,
 		"set_system_proxy":      cfg.Clash.SetSystemProxy,
+		"ovpn_enabled":          cfg.OpenVPN.Enabled && len(cfg.OpenVPN.Profiles) > 0,
+		"ovpn_state":            ovpnSt.State,
+		"ovpn_active_id":        ovpnSt.ActiveProfileID,
+		"ovpn_active_name":      ovpnSt.ActiveProfileName,
+		"ovpn_virtual_ip":       ovpnSt.VirtualIP,
+		"ovpn_profile_count":    len(cfg.OpenVPN.Profiles),
+		"ovpn_profiles":         ovpnProfiles,
 	})
 }
 
@@ -1396,17 +1565,38 @@ func (s *Server) buildHealthWarnings(cfg model.AppConfig, sysManaged, tunActive,
 		}
 	}
 
-	// 3. Enabled Residential Series bound to an unreachable / port-blocked residential proxy
+	// 3. Enabled Residential Mode / Series bound to an unreachable / port-blocked residential proxy
 	if cfg.Enabled {
 		activeProxyIDs := map[string]bool{}
-		for _, ser := range cfg.Series {
-			if ser.Enabled && ser.ProxyID != "" && (len(ser.Apps) > 0 || len(ser.Domains) > 0) {
-				activeProxyIDs[ser.ProxyID] = true
+		if model.EffectiveResidentialMode(cfg) == model.ResidentialModeGlobal {
+			if priID, bakID, _, ok := model.ResolveGlobalResidentialSelection(cfg); ok {
+				activeProxyIDs[priID] = true
+				if bakID != "" {
+					for _, p := range cfg.Proxies {
+						if p.ID == priID && (strings.TrimSpace(resRuntimeErrs[p.ID]) != "" || strings.TrimSpace(p.LastError) != "") {
+							activeProxyIDs[bakID] = true
+							break
+						}
+					}
+				}
+			} else {
+				warnings = append(warnings, HealthWarning{
+					ID:      "res-global-no-proxy",
+					Level:   "warning",
+					Scope:   "residential",
+					Message: "全局家宽模式尚未配置家宽节点，请先添加至少一个家宽节点",
+				})
 			}
-		}
-		for _, r := range cfg.Rules {
-			if r.Enabled && r.ProxyID != "" {
-				activeProxyIDs[r.ProxyID] = true
+		} else {
+			for _, ser := range cfg.Series {
+				if ser.Enabled && ser.ProxyID != "" && (len(ser.Apps) > 0 || len(ser.Domains) > 0) {
+					activeProxyIDs[ser.ProxyID] = true
+				}
+			}
+			for _, r := range cfg.Rules {
+				if r.Enabled && r.ProxyID != "" {
+					activeProxyIDs[r.ProxyID] = true
+				}
 			}
 		}
 		for _, p := range cfg.Proxies {
@@ -1474,6 +1664,34 @@ func (s *Server) buildHealthWarnings(cfg model.AppConfig, sysManaged, tunActive,
 		}
 	}
 
+	// 6. Managed OpenVPN connection errors or missing privilege
+	if s.ovpn != nil && cfg.OpenVPN.Enabled && len(cfg.OpenVPN.Profiles) > 0 {
+		ovpnSt := s.ovpn.Status(cfg)
+		if !s.privileged && runtime.GOOS == "darwin" {
+			warnings = append(warnings, HealthWarning{
+				ID:      "ovpn-unprivileged",
+				Level:   "warning",
+				Scope:   "openvpn",
+				Message: "内网专网需要系统授权才能创建虚拟网卡与专网路由",
+				Action:  "authorize",
+			})
+		} else if ovpnSt.State == openvpn.StateAuthFailed || ovpnSt.State == openvpn.StateError {
+			msg := strings.TrimSpace(ovpnSt.LastError)
+			if msg == "" {
+				msg = "内网专网连接异常，请核查配置或凭据"
+			} else if ovpnSt.ActiveProfileName != "" {
+				msg = fmt.Sprintf("内网专网「%s」异常：%s", ovpnSt.ActiveProfileName, msg)
+			}
+			warnings = append(warnings, HealthWarning{
+				ID:      "ovpn-error",
+				Level:   "error",
+				Scope:   "openvpn",
+				Message: msg,
+				Action:  "open_openvpn",
+			})
+		}
+	}
+
 	return warnings
 }
 
@@ -1493,7 +1711,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
-	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	env := s.detectEnvWithManagedOpenVPN()
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -1503,6 +1722,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	env.DirectDoHUnreachable = s.dohUnreachable.Load()
 	_, effectiveDirectDNS := singbox.ResolveDirectDNSServer(cfg, env)
 	sysManaged, sysPort := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax)
+	if sysPort != cfg.DispatcherPort || !cfg.Clash.SetSystemProxy {
+		sysManaged = false
+	}
 	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
 	tunActive := s.privileged && s.sb.TUNRunning() &&
 		((cfg.Enabled && cfg.TunEnabled && hasEnabledRule(cfg)) ||
@@ -1537,37 +1759,43 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	healthWarnings := s.buildHealthWarnings(cfg, sysManaged, tunActive, sbRunning, lastErr, resRuntimeErrs, clashRuntimeErr)
 
+	var ovpnStatus model.OpenVPNRuntimeStatus
+	if s.ovpn != nil {
+		ovpnStatus = s.ovpn.Status(cfg)
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":                DaemonVersion,
-		"platform":               runtime.GOOS,
-		"privileged":             s.privileged,
-		"auto_start":             s.isAutoStartEnabled(),
-		"singbox_running":        sbRunning,
-		"engine_core":            activeCore,
-		"engine_version":         activeVer,
-		"traffic_box_version":    tbVer,
-		"sing_box_version":       sbVer,
-		"engine_memory_bytes":    memBytes,
-		"engine_memory_text":     memText,
-		"traffic_box_available":  tbAvail,
-		"sing_box_available":     sbAvail,
-		"pf_active":              s.pf.Active(),
-		"tun_active":             tunActive,
-		"system_proxy_managed":   sysManaged,
-		"system_proxy_port":      sysPort,
-		"local_clash_available":  s.findLocalClashPath() != "",
+		"version":                 DaemonVersion,
+		"platform":                runtime.GOOS,
+		"privileged":              s.privileged,
+		"auto_start":              s.isAutoStartEnabled(),
+		"singbox_running":         sbRunning,
+		"engine_core":             activeCore,
+		"engine_version":          activeVer,
+		"traffic_box_version":     tbVer,
+		"sing_box_version":        sbVer,
+		"engine_memory_bytes":     memBytes,
+		"engine_memory_text":      memText,
+		"traffic_box_available":   tbAvail,
+		"sing_box_available":      sbAvail,
+		"pf_active":               s.pf.Active(),
+		"tun_active":              tunActive,
+		"system_proxy_managed":    sysManaged,
+		"system_proxy_port":       sysPort,
+		"local_clash_available":   s.findLocalClashPath() != "",
 		"clash_active_node":       genActiveNode,
 		"clash_quarantined_count": clashQuarantinedCount,
 		"clash_local_used_bytes":  clashUsedBytes,
-		"clash_local_used_text":  clashUsedText,
-		"clash_sub_rule_count":   subRuleCount,
-		"clash_total_rule_count": totalRuleCount,
-		"effective_direct_dns":   effectiveDirectDNS,
-		"last_error":             lastErr,
-		"health_warnings":        healthWarnings,
-		"config":                 scrubbed,
-		"environment":            env,
-		"stats":                  s.disp.Stats(),
+		"clash_local_used_text":   clashUsedText,
+		"clash_sub_rule_count":    subRuleCount,
+		"clash_total_rule_count":  totalRuleCount,
+		"effective_direct_dns":    effectiveDirectDNS,
+		"openvpn_status":          ovpnStatus,
+		"last_error":              lastErr,
+		"health_warnings":         healthWarnings,
+		"config":                  scrubbed,
+		"environment":             env,
+		"stats":                   s.disp.Stats(),
 	})
 }
 
@@ -1679,15 +1907,60 @@ func (s *Server) ingestGeneralHistoryFromKernel(conns []singbox.KernelConnection
 	}
 	genActiveNode := s.sb.ResolveActiveClashName(cfg.Clash.Nodes)
 
+	proxyNameByID := make(map[string]string, len(cfg.Proxies))
+	for _, p := range cfg.Proxies {
+		proxyNameByID[p.ID] = p.Name
+	}
+	globalResActive := model.IsGlobalResidentialActive(cfg)
+
 	for _, c := range fresh {
 		if len(c.Chains) == 0 {
 			continue
 		}
 		leaf := c.Chains[0]
-		if strings.HasPrefix(leaf, "sni-bridge-") || strings.HasPrefix(leaf, "out-res-") || strings.HasPrefix(leaf, "dns-") {
+		if strings.HasPrefix(leaf, "sni-bridge-") || strings.HasPrefix(leaf, "dns-") {
 			continue
 		}
 		if isKernelResInboundMetaType(c.Metadata.Type) || c.Metadata.DestinationPort == "53" {
+			continue
+		}
+		if strings.HasPrefix(leaf, "out-res-") {
+			if !globalResActive || !isKernelTUNMetaType(c.Metadata.Type) {
+				continue
+			}
+			resTarget := strings.TrimSpace(c.Metadata.Host)
+			if resTarget == "" {
+				dip := strings.TrimSpace(c.Metadata.DestinationIP)
+				if dip == "" || dip == "127.0.0.1" || strings.HasPrefix(dip, "198.51.100.") {
+					continue
+				}
+				if dp := strings.TrimSpace(c.Metadata.DestinationPort); dp != "" && dp != "443" && dp != "80" {
+					resTarget = dip + ":" + dp
+				} else {
+					resTarget = dip
+				}
+			}
+			var resApp, resIcon string
+			if c.Metadata.ProcessPath != "" {
+				cleanProc := stripKernelProcUser(c.Metadata.ProcessPath)
+				if cleanProc != "" && !procmap.IsInternalEngineProcess(cleanProc) {
+					bundle, dispName := procmap.ExtractOuterAppBundle(cleanProc)
+					if dispName == "" {
+						dispName = procmap.BaseName(cleanProc)
+					}
+					resApp = dispName
+					resIcon = bundle
+				}
+			}
+			proxyID := strings.TrimPrefix(leaf, "out-")
+			exitName := proxyNameByID[proxyID]
+			if exitName == "" {
+				exitName = proxyNameByID[strings.TrimPrefix(leaf, "out-res-")]
+			}
+			if exitName == "" {
+				exitName = "家宽出口"
+			}
+			s.disp.RecordCustomHit("tun", "__global__", "全局家宽", resApp, resIcon, resTarget, exitName, 0)
 			continue
 		}
 
@@ -1738,8 +2011,13 @@ func (s *Server) ingestGeneralHistoryFromKernel(conns []singbox.KernelConnection
 			var exitName, ruleLabel string
 			if strings.HasPrefix(leaf, "direct-vpn-") {
 				iface := strings.TrimPrefix(leaf, "direct-vpn-")
-				exitName = "企业 VPN (" + iface + ")"
-				ruleLabel = "企业 VPN"
+				if s.isManagedOpenVPNInterface(iface, cfg) {
+					exitName = "内网专网 (" + iface + ")"
+					ruleLabel = "内网专网"
+				} else {
+					exitName = "企业 VPN (" + iface + ")"
+					ruleLabel = "企业 VPN"
+				}
 			} else {
 				exitName = "直连 (" + physNIC + ")"
 				execCandidate := stripKernelProcUser(c.Metadata.ProcessPath)
@@ -1777,7 +2055,8 @@ func (s *Server) handleShortPassthrough(host string, proc procmap.ProcessInfo) {
 	}
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
-	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	env := s.detectEnvWithManagedOpenVPN()
 	if env.PhysicalInterface != "" {
 		s.mu.Lock()
 		s.lastPhysicalNIC = env.PhysicalInterface
@@ -1892,6 +2171,16 @@ func scrubConfigPasswords(cfg model.AppConfig) model.AppConfig {
 		}
 	}
 	model.NormalizeAppTransit(&cfg)
+	model.NormalizeGlobalResidential(&cfg)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	for i := range cfg.OpenVPN.Profiles {
+		if cfg.OpenVPN.Profiles[i].Password != "" {
+			cfg.OpenVPN.Profiles[i].Password = "••••••••"
+		}
+		if cfg.OpenVPN.Profiles[i].KeyPassphrase != "" {
+			cfg.OpenVPN.Profiles[i].KeyPassphrase = "••••••••"
+		}
+	}
 	cfg.BypassEntries = model.EffectiveBypassEntries(cfg)
 	for i := range cfg.Clash.Nodes {
 		cfg.Clash.Nodes[i].Outbound = nil
@@ -1908,30 +2197,107 @@ func scrubConfigPasswords(cfg model.AppConfig) model.AppConfig {
 	return cfg
 }
 
+func applyGlobalResidentialUpdates(
+	cfg *model.AppConfig,
+	reqMode, reqPriID, reqBakID, reqFailMode *string,
+	enablingNow bool,
+) error {
+	if reqMode != nil {
+		normMode, ok := model.ParseResidentialMode(*reqMode)
+		if !ok {
+			return fmt.Errorf("无效的家宽分流模式: %s", *reqMode)
+		}
+		if normMode == model.ResidentialModeGlobal && len(cfg.Proxies) == 0 {
+			return errors.New("请先添加至少一个家宽节点后再切换为全局家宽模式")
+		}
+		cfg.ResidentialMode = normMode
+	}
+	if enablingNow && model.EffectiveResidentialMode(*cfg) == model.ResidentialModeGlobal && len(cfg.Proxies) == 0 {
+		return errors.New("请先添加至少一个家宽节点后再开启全局家宽模式")
+	}
+	validProxy := make(map[string]bool, len(cfg.Proxies))
+	for _, p := range cfg.Proxies {
+		validProxy[p.ID] = true
+	}
+	if reqPriID != nil {
+		id := strings.TrimSpace(*reqPriID)
+		if id != "" && !validProxy[id] {
+			return errors.New("所选主用家宽节点不存在")
+		}
+		cfg.GlobalResidentialProxyID = id
+	}
+	if reqBakID != nil {
+		id := strings.TrimSpace(*reqBakID)
+		if id == "__none__" {
+			id = ""
+		}
+		if id != "" && !validProxy[id] {
+			return errors.New("所选备用家宽节点不存在")
+		}
+		cfg.GlobalBackupProxyID = id
+	}
+	if reqFailMode != nil {
+		cfg.GlobalFailMode = model.EffectiveSeriesFailMode(*reqFailMode)
+	}
+	model.NormalizeGlobalResidential(cfg)
+	return nil
+}
+
+func (s *Server) syncUnprivilegedSystemProxy(cfg model.AppConfig) {
+	if s.privileged || s.disableSysProxy {
+		return
+	}
+	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
+	globalResActive := model.IsGlobalResidentialActive(cfg)
+	if (clashActive || globalResActive) && cfg.Clash.SetSystemProxy {
+		bypassEntries := model.EffectiveBypassEntries(cfg)
+		_ = netenv.SetMacOSSystemProxy(
+			true,
+			"127.0.0.1",
+			cfg.DispatcherPort,
+			model.ExpandMacOSProxyBypassArgs(bypassEntries)...,
+		)
+	} else if ok, _ := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax); ok {
+		_ = netenv.SetMacOSSystemProxy(false, "", 0)
+	}
+}
+
 func (s *Server) handleToggle(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	var req struct {
-		Enabled    *bool `json:"enabled"`
-		TunEnabled *bool `json:"tun_enabled"`
+		Enabled                  *bool   `json:"enabled"`
+		TunEnabled               *bool   `json:"tun_enabled"`
+		ResidentialMode          *string `json:"residential_mode"`
+		GlobalResidentialProxyID *string `json:"global_residential_proxy_id"`
+		GlobalBackupProxyID      *string `json:"global_backup_proxy_id"`
+		GlobalFailMode           *string `json:"global_fail_mode"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	_, err := s.store.Update(func(cfg *model.AppConfig) error {
+	updated, err := s.store.Update(func(cfg *model.AppConfig) error {
 		if req.Enabled != nil {
 			cfg.Enabled = *req.Enabled
 		}
 		if req.TunEnabled != nil {
 			cfg.TunEnabled = *req.TunEnabled
 		}
-		return nil
+		enablingNow := req.Enabled != nil && *req.Enabled
+		return applyGlobalResidentialUpdates(
+			cfg,
+			req.ResidentialMode,
+			req.GlobalResidentialProxyID,
+			req.GlobalBackupProxyID,
+			req.GlobalFailMode,
+			enablingNow,
+		)
 	})
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
+		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
 	if req.TunEnabled != nil {
@@ -1944,6 +2310,16 @@ func (s *Server) handleToggle(w http.ResponseWriter, r *http.Request) {
 		}
 		writeErr(w, http.StatusBadRequest, err)
 		return
+	}
+	if req.Enabled != nil || req.ResidentialMode != nil || req.GlobalResidentialProxyID != nil || req.GlobalBackupProxyID != nil || req.GlobalFailMode != nil {
+		s.monitor.ClearAllRuntimeErrors()
+		s.sb.CloseClashConnections()
+		if req.Enabled != nil || req.ResidentialMode != nil {
+			s.syncUnprivilegedSystemProxy(updated)
+		}
+		if model.IsGlobalResidentialActive(updated) && clashAutoPatrolNeeded(updated) && updated.Clash.AutoNodeID == "" {
+			s.triggerAutoClashAsync(false)
+		}
 	}
 	s.disp.ClosePassthroughConnections()
 	s.handleStatus(w, r)
@@ -2933,14 +3309,7 @@ func (s *Server) handleClashToggle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// If unprivileged, also try applying system proxy on explicit user toggle.
-	if !s.privileged {
-		clashActive := updated.Clash.Enabled && len(updated.Clash.Nodes) > 0
-		if clashActive && updated.Clash.SetSystemProxy {
-			_ = netenv.SetMacOSSystemProxy(true, "127.0.0.1", updated.DispatcherPort)
-		} else if ok, _ := netenv.IsSystemProxyInRange(model.OwnPortMin, model.OwnPortMax); ok {
-			_ = netenv.SetMacOSSystemProxy(false, "", 0)
-		}
-	}
+	s.syncUnprivilegedSystemProxy(updated)
 	s.handleStatus(w, r)
 }
 
@@ -3913,43 +4282,52 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		cfg := s.store.Snapshot()
 		model.NormalizeAppTransit(&cfg)
+		model.NormalizeGlobalResidential(&cfg)
 		effCore, _, _, tbVer, sbVer, _, _, tbAvail, sbAvail := s.engineTelemetry(cfg)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":                        true,
-			"auto_start":                s.isAutoStartEnabled(),
-			"engine_core":               effCore,
-			"traffic_box_version":       tbVer,
-			"sing_box_version":          sbVer,
-			"traffic_box_available":     tbAvail,
-			"sing_box_available":        sbAvail,
-			"bypass_entries":            model.EffectiveBypassEntries(cfg),
-			"bypass_customized":         cfg.BypassCustomized,
-			"default_bypass_entries":    model.DefaultBypassEntries,
-			"bypass_apps":               model.NormalizeBypassApps(cfg.BypassApps),
-			"set_system_proxy":          cfg.Clash.SetSystemProxy,
-			"direct_dns_mode":           model.EffectiveDirectDNSMode(cfg),
-			"residential_transit_mode":  cfg.ResidentialTransitMode,
-			"residential_transit_uri":   cfg.ResidentialTransitURI,
-			"auto_transit_interval_min": cfg.AutoTransitIntervalMin,
+			"ok":                          true,
+			"auto_start":                  s.isAutoStartEnabled(),
+			"engine_core":                 effCore,
+			"traffic_box_version":         tbVer,
+			"sing_box_version":            sbVer,
+			"traffic_box_available":       tbAvail,
+			"sing_box_available":          sbAvail,
+			"bypass_entries":              model.EffectiveBypassEntries(cfg),
+			"bypass_customized":           cfg.BypassCustomized,
+			"default_bypass_entries":      model.DefaultBypassEntries,
+			"bypass_apps":                 model.NormalizeBypassApps(cfg.BypassApps),
+			"set_system_proxy":            cfg.Clash.SetSystemProxy,
+			"direct_dns_mode":             model.EffectiveDirectDNSMode(cfg),
+			"residential_mode":            cfg.ResidentialMode,
+			"global_residential_proxy_id": cfg.GlobalResidentialProxyID,
+			"global_backup_proxy_id":      cfg.GlobalBackupProxyID,
+			"global_fail_mode":            cfg.GlobalFailMode,
+			"residential_transit_mode":    cfg.ResidentialTransitMode,
+			"residential_transit_uri":     cfg.ResidentialTransitURI,
+			"auto_transit_interval_min":   cfg.AutoTransitIntervalMin,
 		})
 
 	case http.MethodPost:
 		var req struct {
-			AutoStart              *bool              `json:"auto_start"`
-			BypassEntries          *[]string          `json:"bypass_entries"`
-			BypassText             *string            `json:"bypass_text"`
-			AddBypass              *string            `json:"add_bypass"`
-			RemoveBypass           *string            `json:"remove_bypass"`
-			ResetBypass            bool               `json:"reset_bypass"`
-			BypassApps             *[]model.SeriesApp `json:"bypass_apps"`
-			AddBypassApp           *model.SeriesApp   `json:"add_bypass_app"`
-			RemoveBypassApp        *string            `json:"remove_bypass_app"`
-			SetSystemProxy         *bool              `json:"set_system_proxy"`
-			EngineCore             *string            `json:"engine_core"`
-			DirectDNSMode          *string            `json:"direct_dns_mode"`
-			ResidentialTransitMode *string            `json:"residential_transit_mode"`
-			ResidentialTransitURI  *string            `json:"residential_transit_uri"`
-			AutoTransitIntervalMin *int               `json:"auto_transit_interval_min"`
+			AutoStart                *bool              `json:"auto_start"`
+			BypassEntries            *[]string          `json:"bypass_entries"`
+			BypassText               *string            `json:"bypass_text"`
+			AddBypass                *string            `json:"add_bypass"`
+			RemoveBypass             *string            `json:"remove_bypass"`
+			ResetBypass              bool               `json:"reset_bypass"`
+			BypassApps               *[]model.SeriesApp `json:"bypass_apps"`
+			AddBypassApp             *model.SeriesApp   `json:"add_bypass_app"`
+			RemoveBypassApp          *string            `json:"remove_bypass_app"`
+			SetSystemProxy           *bool              `json:"set_system_proxy"`
+			EngineCore               *string            `json:"engine_core"`
+			DirectDNSMode            *string            `json:"direct_dns_mode"`
+			ResidentialMode          *string            `json:"residential_mode"`
+			GlobalResidentialProxyID *string            `json:"global_residential_proxy_id"`
+			GlobalBackupProxyID      *string            `json:"global_backup_proxy_id"`
+			GlobalFailMode           *string            `json:"global_fail_mode"`
+			ResidentialTransitMode   *string            `json:"residential_transit_mode"`
+			ResidentialTransitURI    *string            `json:"residential_transit_uri"`
+			AutoTransitIntervalMin   *int               `json:"auto_transit_interval_min"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeErr(w, http.StatusBadRequest, err)
@@ -4052,6 +4430,17 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 				cfg.DirectDNSMode = normDNSMode
 			}
 
+			if err := applyGlobalResidentialUpdates(
+				cfg,
+				req.ResidentialMode,
+				req.GlobalResidentialProxyID,
+				req.GlobalBackupProxyID,
+				req.GlobalFailMode,
+				false,
+			); err != nil {
+				return err
+			}
+
 			if req.ResidentialTransitMode != nil || req.ResidentialTransitURI != nil {
 				mode := cfg.ResidentialTransitMode
 				if req.ResidentialTransitMode != nil {
@@ -4107,6 +4496,8 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			req.AddBypass != nil || req.RemoveBypass != nil ||
 			req.BypassApps != nil || req.AddBypassApp != nil || req.RemoveBypassApp != nil ||
 			req.SetSystemProxy != nil || req.EngineCore != nil || req.DirectDNSMode != nil ||
+			req.ResidentialMode != nil || req.GlobalResidentialProxyID != nil ||
+			req.GlobalBackupProxyID != nil || req.GlobalFailMode != nil ||
 			req.ResidentialTransitMode != nil || req.ResidentialTransitURI != nil
 		if req.EngineCore != nil {
 			s.sb.PreemptForCoreSwitch(updatedCfg.EngineCore)
@@ -4127,6 +4518,9 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			s.monitor.ClearAllRuntimeErrors()
 			s.sb.CloseClashConnections()
 			s.disp.ClosePassthroughConnections()
+			if req.SetSystemProxy != nil || req.ResidentialMode != nil {
+				s.syncUnprivilegedSystemProxy(updatedCfg)
+			}
 		}
 		if req.DirectDNSMode != nil {
 			netenv.FlushSystemDNSCache()
@@ -4142,23 +4536,28 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			s.triggerAutoTransitAsync()
 		}
 		model.NormalizeAppTransit(&updatedCfg)
+		model.NormalizeGlobalResidential(&updatedCfg)
 		effCore, _, _, tbVer, sbVer, _, _, tbAvail, sbAvail := s.engineTelemetry(updatedCfg)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"ok":                        true,
-			"auto_start":                s.isAutoStartEnabled(),
-			"engine_core":               effCore,
-			"traffic_box_version":       tbVer,
-			"sing_box_version":          sbVer,
-			"traffic_box_available":     tbAvail,
-			"sing_box_available":        sbAvail,
-			"bypass_entries":            model.EffectiveBypassEntries(updatedCfg),
-			"bypass_customized":         updatedCfg.BypassCustomized,
-			"bypass_apps":               model.NormalizeBypassApps(updatedCfg.BypassApps),
-			"set_system_proxy":          updatedCfg.Clash.SetSystemProxy,
-			"direct_dns_mode":           model.EffectiveDirectDNSMode(updatedCfg),
-			"residential_transit_mode":  updatedCfg.ResidentialTransitMode,
-			"residential_transit_uri":   updatedCfg.ResidentialTransitURI,
-			"auto_transit_interval_min": updatedCfg.AutoTransitIntervalMin,
+			"ok":                          true,
+			"auto_start":                  s.isAutoStartEnabled(),
+			"engine_core":                 effCore,
+			"traffic_box_version":         tbVer,
+			"sing_box_version":            sbVer,
+			"traffic_box_available":       tbAvail,
+			"sing_box_available":          sbAvail,
+			"bypass_entries":              model.EffectiveBypassEntries(updatedCfg),
+			"bypass_customized":           updatedCfg.BypassCustomized,
+			"bypass_apps":                 model.NormalizeBypassApps(updatedCfg.BypassApps),
+			"set_system_proxy":            updatedCfg.Clash.SetSystemProxy,
+			"direct_dns_mode":             model.EffectiveDirectDNSMode(updatedCfg),
+			"residential_mode":            updatedCfg.ResidentialMode,
+			"global_residential_proxy_id": updatedCfg.GlobalResidentialProxyID,
+			"global_backup_proxy_id":      updatedCfg.GlobalBackupProxyID,
+			"global_fail_mode":            updatedCfg.GlobalFailMode,
+			"residential_transit_mode":    updatedCfg.ResidentialTransitMode,
+			"residential_transit_uri":     updatedCfg.ResidentialTransitURI,
+			"auto_transit_interval_min":   updatedCfg.AutoTransitIntervalMin,
 		})
 
 	default:

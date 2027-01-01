@@ -26,7 +26,7 @@ import (
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.6"
+var appVersion = "1.0.7"
 
 const (
 	wmDestroy        = 0x0002
@@ -119,6 +119,10 @@ const (
 	cmdCopyProxyCmd   = 1012
 	cmdCoreTrafficBox = 1013
 	cmdCoreSingBox    = 1014
+	cmdResModeSeries  = 1015
+	cmdResModeGlobal  = 1016
+	cmdToggleOpenVPN  = 1017
+	cmdOvpnProfBase   = 1100 // 1100..1131 dynamic OpenVPN profile selection IDs
 
 	seeMaskNoCloseProcess = 0x00000040
 	winErrorAccessDenied  = 5
@@ -350,6 +354,7 @@ type trayAppState struct {
 	privResOK         bool
 	privResMsg        string
 	privResToken      string
+	ovpnMenuIDs       []string
 }
 
 type winOpenFileNameW struct {
@@ -1597,23 +1602,39 @@ func (st *trayAppState) removeTrayIcon() {
 	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
 }
 
+type trayOvpnProfileItem struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Server string `json:"server"`
+}
+
 type trayLiveState struct {
-	OK                  bool   `json:"ok"`
-	Privileged          bool   `json:"privileged"`
-	DispatcherPort      int    `json:"dispatcher_port"`
-	EngineCore          string `json:"engine_core"`
-	TrafficBoxVersion   string `json:"traffic_box_version"`
-	SingBoxVersion      string `json:"sing_box_version"`
-	TrafficBoxAvailable bool   `json:"traffic_box_available"`
-	SingBoxAvailable    bool   `json:"sing_box_available"`
-	ResEnabled          bool   `json:"res_enabled"`
-	EnabledSeriesCount  int    `json:"enabled_series_count"`
-	TunEnabled          bool   `json:"tun_enabled"`
-	TunActive           bool   `json:"tun_active"`
-	ClashEnabled        bool   `json:"clash_enabled"`
-	ClashMode           string `json:"clash_mode"`
-	ClashActiveNode     string `json:"clash_active_node"`
-	SetSystemProxy      bool   `json:"set_system_proxy"`
+	OK                  bool                  `json:"ok"`
+	Privileged          bool                  `json:"privileged"`
+	DispatcherPort      int                   `json:"dispatcher_port"`
+	EngineCore          string                `json:"engine_core"`
+	TrafficBoxVersion   string                `json:"traffic_box_version"`
+	SingBoxVersion      string                `json:"sing_box_version"`
+	TrafficBoxAvailable bool                  `json:"traffic_box_available"`
+	SingBoxAvailable    bool                  `json:"sing_box_available"`
+	ResEnabled          bool                  `json:"res_enabled"`
+	ResMode             string                `json:"res_mode"`
+	ResGlobalProxyName  string                `json:"res_global_proxy_name"`
+	ResProxyCount       int                   `json:"res_proxy_count"`
+	EnabledSeriesCount  int                   `json:"enabled_series_count"`
+	TunEnabled          bool                  `json:"tun_enabled"`
+	TunActive           bool                  `json:"tun_active"`
+	ClashEnabled        bool                  `json:"clash_enabled"`
+	ClashMode           string                `json:"clash_mode"`
+	ClashActiveNode     string                `json:"clash_active_node"`
+	SetSystemProxy      bool                  `json:"set_system_proxy"`
+	OvpnEnabled         bool                  `json:"ovpn_enabled"`
+	OvpnState           string                `json:"ovpn_state"`
+	OvpnActiveID        string                `json:"ovpn_active_id"`
+	OvpnActiveName      string                `json:"ovpn_active_name"`
+	OvpnVirtualIP       string                `json:"ovpn_virtual_ip"`
+	OvpnProfileCount    int                   `json:"ovpn_profile_count"`
+	OvpnProfiles        []trayOvpnProfileItem `json:"ovpn_profiles"`
 }
 
 func (st *trayAppState) fetchTrayStateFast() (trayLiveState, bool) {
@@ -1644,6 +1665,9 @@ func (st *trayAppState) fetchTrayStateFast() (trayLiveState, bool) {
 	}
 	if out.ClashMode == "" {
 		out.ClashMode = "rule"
+	}
+	if out.ResMode == "" {
+		out.ResMode = "series"
 	}
 	st.daemonPrivileged.Store(out.Privileged)
 	return out, true
@@ -1738,12 +1762,40 @@ func (st *trayAppState) showContextMenu() {
 				clashLine = fmt.Sprintf("常规代理: %s", modeZh)
 			}
 		}
-		resLine := "家宽模板: 已关闭"
+		resLine := "家宽锁定: 已关闭"
 		if live.ResEnabled {
-			resLine = fmt.Sprintf("家宽模板: 已开启 (%d 个生效)", live.EnabledSeriesCount)
+			if live.ResMode == "global" {
+				if live.ResGlobalProxyName != "" {
+					resLine = fmt.Sprintf("家宽锁定: 全局 / %s", live.ResGlobalProxyName)
+				} else {
+					resLine = "家宽锁定: 全局模式"
+				}
+			} else {
+				resLine = fmt.Sprintf("家宽锁定: 模板分流 / %d 个生效", live.EnabledSeriesCount)
+			}
 		}
 		appendTo(hMenu, mfString|mfGrayed, 0, clashLine)
 		appendTo(hMenu, mfString|mfGrayed, 0, resLine)
+		if live.OvpnProfileCount > 0 || live.OvpnEnabled {
+			ovpnLine := "内网专网: 已关闭"
+			if live.OvpnEnabled {
+				switch live.OvpnState {
+				case "connected":
+					if live.OvpnVirtualIP != "" {
+						ovpnLine = fmt.Sprintf("内网专网: 已连接 / %s", live.OvpnVirtualIP)
+					} else if live.OvpnActiveName != "" {
+						ovpnLine = fmt.Sprintf("内网专网: 已连接 / %s", live.OvpnActiveName)
+					} else {
+						ovpnLine = "内网专网: 已连接"
+					}
+				case "connecting", "reconnecting":
+					ovpnLine = "内网专网: 连接中"
+				case "auth_failed", "error":
+					ovpnLine = "内网专网: 连接异常"
+				}
+			}
+			appendTo(hMenu, mfString|mfGrayed, 0, ovpnLine)
+		}
 	}
 	appendTo(hMenu, mfSeparator, 0, "")
 
@@ -1799,7 +1851,67 @@ func (st *trayAppState) showContextMenu() {
 	if live.ResEnabled {
 		resFlags |= mfChecked
 	}
-	appendTo(hMenu, resFlags, cmdToggleRes, "家宽模板锁定")
+	appendTo(hMenu, resFlags, cmdToggleRes, "家宽锁定总开关")
+
+	hResModeSub, _, _ := procCreatePopupMenu.Call()
+	if hResModeSub != 0 {
+		curResMode := live.ResMode
+		if curResMode == "" {
+			curResMode = "series"
+		}
+		serFlag := baseFlag
+		if curResMode == "series" {
+			serFlag |= mfChecked
+		}
+		appendTo(hResModeSub, serFlag, cmdResModeSeries, "按模板分流")
+
+		glbFlag := baseFlag
+		if hasLive && live.ResProxyCount == 0 {
+			glbFlag |= mfGrayed
+		}
+		if curResMode == "global" {
+			glbFlag |= mfChecked
+		}
+		appendTo(hResModeSub, glbFlag, cmdResModeGlobal, "全局家宽模式")
+		appendTo(hMenu, mfString|mfPopup, hResModeSub, "家宽分流模式")
+	}
+
+	ovpnFlags := baseFlag
+	ovpnLabel := "内网专网连接"
+	if live.OvpnProfileCount == 0 {
+		ovpnLabel = "内网专网连接 / 待导入"
+	} else if !st.daemonPrivileged.Load() {
+		ovpnLabel = "内网专网连接 / 需管理员权限"
+	} else if live.OvpnEnabled {
+		ovpnFlags |= mfChecked
+	}
+	appendTo(hMenu, ovpnFlags, cmdToggleOpenVPN, ovpnLabel)
+
+	st.ovpnMenuIDs = nil
+	if len(live.OvpnProfiles) > 1 {
+		hOvpnSub, _, _ := procCreatePopupMenu.Call()
+		if hOvpnSub != 0 {
+			for idx, p := range live.OvpnProfiles {
+				if idx >= 32 || p.ID == "" {
+					break
+				}
+				st.ovpnMenuIDs = append(st.ovpnMenuIDs, p.ID)
+				pf := baseFlag
+				if !st.daemonPrivileged.Load() {
+					pf |= mfGrayed
+				}
+				if p.ID == live.OvpnActiveID {
+					pf |= mfChecked
+				}
+				lbl := p.Name
+				if lbl == "" {
+					lbl = p.ID
+				}
+				appendTo(hOvpnSub, pf, uintptr(cmdOvpnProfBase+idx), lbl)
+			}
+			appendTo(hMenu, mfString|mfPopup, hOvpnSub, "切换专网配置")
+		}
+	}
 
 	hCoreSub, _, _ := procCreatePopupMenu.Call()
 	if hCoreSub != 0 {
@@ -2163,6 +2275,20 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			if live, ok := app.fetchTrayStateFast(); ok {
 				app.postDaemonActionAsync("/api/toggle", map[string]any{"enabled": !live.ResEnabled})
 			}
+		case cmdResModeSeries:
+			app.postDaemonActionAsync("/api/toggle", map[string]any{"residential_mode": "series"})
+		case cmdResModeGlobal:
+			app.postDaemonActionAsync("/api/toggle", map[string]any{"residential_mode": "global"})
+		case cmdToggleOpenVPN:
+			if live, ok := app.fetchTrayStateFast(); ok {
+				if !live.OvpnEnabled && live.OvpnProfileCount == 0 {
+					app.showNativeWindowOnUIThread()
+				} else if !live.OvpnEnabled && !app.daemonPrivileged.Load() {
+					app.setDaemonPrivilege(true, false)
+				} else {
+					app.postDaemonActionAsync("/api/openvpn", map[string]any{"enabled": !live.OvpnEnabled})
+				}
+			}
 		case cmdCoreTrafficBox:
 			app.postDaemonActionAsync("/api/settings", map[string]any{"engine_core": "traffic-box"})
 		case cmdCoreSingBox:
@@ -2180,6 +2306,14 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			app.postDaemonActionAsync("/api/settings", map[string]any{"auto_start": nextAuto})
 		case cmdQuitApp:
 			app.quitAll()
+		default:
+			cmdID := int(wParam & 0xFFFF)
+			if cmdID >= cmdOvpnProfBase && cmdID < cmdOvpnProfBase+len(app.ovpnMenuIDs) {
+				pid := app.ovpnMenuIDs[cmdID-cmdOvpnProfBase]
+				if pid != "" {
+					app.postDaemonActionAsync("/api/openvpn", map[string]any{"active_profile_id": pid, "enabled": true})
+				}
+			}
 		}
 		return 0
 
@@ -2285,7 +2419,7 @@ func runUninstall(exePath, exeDir, stage2Dir string) {
 		}
 	}
 	_ = netenv.UnregisterWindowsElevatedDaemonTask()
-	for _, img := range []string{"XyHomeIP.exe", "xyhomeipd.exe", "sing-box.exe", "traffic-box.exe"} {
+	for _, img := range []string{"XyHomeIP.exe", "xyhomeipd.exe", "sing-box.exe", "traffic-box.exe", "xyhomeip-openvpn.exe"} {
 		k := exec.Command("taskkill.exe", "/IM", img, "/F")
 		netenv.HideSubprocessWindow(k)
 		_ = k.Run()

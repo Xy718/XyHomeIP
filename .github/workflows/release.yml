@@ -132,12 +132,14 @@ jobs:
           curl -fL "https://www.wintun.net/builds/wintun-${WINTUN_VERSION}.zip" -o "$SB_DL/wintun.zip"
           unzip -q -j "$SB_DL/wintun.zip" "wintun/bin/amd64/wintun.dll" -d ".cache/wintun-${WINTUN_VERSION}"
 
+          bash scripts/stage-openvpn.sh all
+
           rm -rf "$TB_DL" "$SB_DL"
 
       - name: Run unit tests (macOS)
         if: steps.ver.outputs.already_published != '1'
         run: |
-          go test ./internal/model ./internal/netenv ./internal/daemon
+          XYHOMEIP_NO_SYSPROXY=1 go test ./internal/model ./internal/openvpn ./internal/netenv ./internal/daemon ./internal
 
       - name: Build frontend & macOS arm64 bundles (.app, .zip, .dmg)
         if: steps.ver.outputs.already_published != '1'
@@ -206,10 +208,10 @@ jobs:
 
           NOTES_FILE="$(mktemp)"
           cat <<EOF > "$NOTES_FILE"
-          ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.8\` 与 \`sing-box v1.13.19\`）
+          ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.8\`、\`sing-box v1.13.19\` 与 \`OpenVPN 2.6.12\`）
 
-          - **浅色 / 深色 / 跟随系统三态主题与圆形波纹过渡**：侧边栏左下角主题按钮与「设置 -> 通用」同步支持三态主题选择与系统深浅色实时跟随（联动 macOS 原生窗口外观与 Windows DWM 沉浸式窗口边框），并在主题色切换时提供以触发按钮几何中心向外扩散的 View Transition 圆形波纹动画。
-          - **内置 \`traffic-box v1.0.8\` 与双内核协同**：默认搭载 \`traffic-box v1.0.8\` 并支持热切 \`sing-box v1.13.19\`，全量双端产物均通过脱敏与 \`SHA256\` 完整性校验。
+          - **内置内网专网模块（OpenVPN）**：无需额外安装或运行外部 OpenVPN 客户端，直接拖入或一键识别导入 \`.ovpn\` 配置即可连接办公内网；自动解析服务端推送的内网网段、公网 \`/32\` 白名单路由与内部 DNS（macOS \`/etc/resolver\` 与 Windows NRPT Split-DNS），以最高优先级（Priority 0）与家宽分流及常规代理无感共存。
+          - **全局家宽模式（100% 流量锁定家宽出口）**：「家宽分流」与双端系统托盘新增「全局家宽模式」，开启后除本机回环、局域网、不代理池与内网专网路由外，全机流量（含大陆站点与直连 IP）统一锁定走所选家宽节点，完整支持主备家宽自动容灾与防泄漏熔断。
           EOF
 
           ASSETS=(

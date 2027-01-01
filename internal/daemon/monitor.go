@@ -328,7 +328,10 @@ func (s *Server) sampleMonitorTick() {
 	for _, ser := range cfg.Series {
 		seriesByID[ser.ID] = ser
 	}
-	domGroups := model.EffectiveDomainRules(cfg)
+	var domGroups []model.DomainRuleGroup
+	if cfg.Enabled && model.EffectiveResidentialMode(cfg) != model.ResidentialModeGlobal {
+		domGroups = model.EffectiveDomainRules(cfg)
+	}
 	nodeNameByTag := make(map[string]string, len(cfg.Clash.Nodes))
 	nodeIDByTag := make(map[string]string, len(cfg.Clash.Nodes))
 	for _, n := range cfg.Clash.Nodes {
@@ -465,7 +468,7 @@ func (s *Server) sampleMonitorTick() {
 			m.clashHealth.failStreak++
 			m.clashHealth.lastFailUnix = nowUnix
 			m.clashHealth.summary = ev.Summary
-			if cfg.Clash.Enabled && cfg.Clash.Mode != "direct" && model.IsClashAutoSelected(cfg.Clash) {
+			if clashAutoPatrolNeeded(cfg) {
 				if m.clashHealth.failStreak >= 2 && nowUnix-m.clashHealth.lastHealUnix >= 8 {
 					m.clashHealth.lastHealUnix = nowUnix
 					m.clashHealth.failStreak = 0
@@ -628,6 +631,10 @@ func (s *Server) sampleMonitorTick() {
 					srcIcon = ser.Apps[0].AppPath
 					execPath = ser.Apps[0].AppPath
 				}
+			}
+			if seriesID == "" && model.IsGlobalResidentialActive(cfg) {
+				seriesID = "__global__"
+				seriesName = "全局家宽"
 			}
 			if seriesName == "" {
 				seriesName = "家宽锁定"
@@ -800,8 +807,13 @@ func (s *Server) sampleMonitorTick() {
 			var exitName, ruleLabel string
 			if strings.HasPrefix(leaf, "direct-vpn-") {
 				iface := strings.TrimPrefix(leaf, "direct-vpn-")
-				exitName = "企业 VPN (" + iface + ")"
-				ruleLabel = "企业 VPN"
+				if s.isManagedOpenVPNInterface(iface, cfg) {
+					exitName = "内网专网 (" + iface + ")"
+					ruleLabel = "内网专网"
+				} else {
+					exitName = "企业 VPN (" + iface + ")"
+					ruleLabel = "企业 VPN"
+				}
 			} else {
 				exitName = "直连 (" + physNIC + ")"
 				if matched, _ := procmap.MatchesBypassApps(procmap.ProcessInfo{
@@ -917,7 +929,7 @@ func (s *Server) sampleMonitorTick() {
 		}
 	}
 	if !isFirstSeed && !isResetSeed && !emergencyHealClash &&
-		cfg.Clash.Enabled && cfg.Clash.Mode != "direct" && model.IsClashAutoSelected(cfg.Clash) &&
+		clashAutoPatrolNeeded(cfg) &&
 		stalledClashHandshakes >= 2 && proxyDownDelta == 0 && nowUnix-m.clashHealth.lastHealUnix >= 15 {
 		m.clashHealth.lastHealUnix = nowUnix
 		go s.triggerAutoClashAsync(false)

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"xy-home-ip/internal/model"
+	"xy-home-ip/internal/netenv"
 	"xy-home-ip/internal/procmap"
 )
 
@@ -53,17 +54,41 @@ type ResidentialPortMeta struct {
 	ClosedAtUnix int64
 }
 
+type compiledVPNTunnel struct {
+	iface      string
+	ruleLabel  string
+	exitLabel  string
+	domains    []string
+	nets       []*net.IPNet
+	publicNets []*net.IPNet
+}
+
+type vpnDNSCacheEntry struct {
+	matchedIdx int
+	expireUnix int64
+}
+
 type Dispatcher struct {
-	mu                 sync.RWMutex
-	ln                 net.Listener
-	listenPort         int
-	rules              []model.AppRule
-	domainGroups       []model.DomainRuleGroup
-	customRules        []model.ClashCustomRule
-	cnDomains          []string
-	bypassDomains      []string
-	bypassApps         []model.SeriesApp
-	physNIC            string
+	mu                  sync.RWMutex
+	ln                  net.Listener
+	listenPort          int
+	rules               []model.AppRule
+	domainGroups        []model.DomainRuleGroup
+	customRules         []model.ClashCustomRule
+	cnDomains           []string
+	bypassDomains       []string
+	bypassCIDRs         []*net.IPNet
+	bypassApps          []model.SeriesApp
+	vpnTunnels          []compiledVPNTunnel
+	hasPublicVPNRoutes  bool
+	vpnDNSCacheMu       sync.Mutex
+	vpnDNSCache         map[string]vpnDNSCacheEntry
+	vpnDNSResolver      func(host string) []net.IP
+	globalResActive     bool
+	globalResPriID      string
+	globalResBakID      string
+	globalResFailMode   string
+	physNIC             string
 	proxies            map[string]model.ResidentialProxy
 	upstreamHTTPPort   int
 	upstreamSOCKSPort  int
@@ -336,6 +361,228 @@ func (d *Dispatcher) SetBypassDomains(bypassDomains []string) {
 	d.bypassDomains = append([]string(nil), bypassDomains...)
 }
 
+func (d *Dispatcher) SetBypassCIDRs(cidrs []string) {
+	parsed := make([]*net.IPNet, 0, len(cidrs))
+	for _, raw := range cidrs {
+		if _, ipNet, err := net.ParseCIDR(strings.TrimSpace(raw)); err == nil && ipNet != nil {
+			parsed = append(parsed, ipNet)
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.bypassCIDRs = parsed
+}
+
+func (d *Dispatcher) SetGlobalResidential(active bool, primaryID, backupID, failMode string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.globalResActive = active
+	d.globalResPriID = strings.TrimSpace(primaryID)
+	d.globalResBakID = strings.TrimSpace(backupID)
+	d.globalResFailMode = model.EffectiveSeriesFailMode(failMode)
+}
+
+func isPublicSpecificIPv4Net(ipNet *net.IPNet) bool {
+	if ipNet == nil || ipNet.IP == nil {
+		return false
+	}
+	ip4 := ipNet.IP.To4()
+	if ip4 == nil {
+		return false
+	}
+	ones, bits := ipNet.Mask.Size()
+	if bits != 32 || ones < 8 {
+		return false
+	}
+	if ip4.IsPrivate() || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsMulticast() || ip4.IsUnspecified() {
+		return false
+	}
+	// Exclude RFC 6598 CGNAT 100.64.0.0/10 and RFC 2544 Fake-IP 198.18.0.0/15
+	if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+		return false
+	}
+	if ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19) {
+		return false
+	}
+	return true
+}
+
+// SetVPNTunnels updates active managed/corporate VPN split-tunnel routes and Split-DNS domains
+// so Dispatcher routes matched intranet & /32 whitelisted requests at Priority 0 ahead of Global Residential and Clash.
+func (d *Dispatcher) SetVPNTunnels(tunnels []netenv.VPNTunnelInfo) {
+	var compiled []compiledVPNTunnel
+	hasPub := false
+	for _, vt := range tunnels {
+		iface := strings.TrimSpace(vt.Interface)
+		if iface == "" || (len(vt.Routes) == 0 && len(vt.DNSDomains) == 0) {
+			continue
+		}
+		ruleLbl := "企业 VPN"
+		exitLbl := "企业 VPN (" + iface + ")"
+		if strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网") {
+			ruleLbl = "内网专网"
+			exitLbl = "内网专网 (" + iface + ")"
+		}
+		ct := compiledVPNTunnel{
+			iface:     iface,
+			ruleLabel: ruleLbl,
+			exitLabel: exitLbl,
+			domains:   model.ToASCIIDomainSlice(vt.DNSDomains),
+		}
+		for _, rawCIDR := range vt.Routes {
+			if _, ipNet, err := net.ParseCIDR(strings.TrimSpace(rawCIDR)); err == nil && ipNet != nil && ipNet.IP.To4() != nil {
+				ct.nets = append(ct.nets, ipNet)
+				if isPublicSpecificIPv4Net(ipNet) {
+					ct.publicNets = append(ct.publicNets, ipNet)
+					hasPub = true
+				}
+			}
+		}
+		if len(ct.domains) > 0 || len(ct.nets) > 0 {
+			compiled = append(compiled, ct)
+		}
+	}
+
+	d.mu.Lock()
+	d.vpnTunnels = compiled
+	d.hasPublicVPNRoutes = hasPub
+	d.mu.Unlock()
+
+	d.vpnDNSCacheMu.Lock()
+	d.vpnDNSCache = map[string]vpnDNSCacheEntry{}
+	d.vpnDNSCacheMu.Unlock()
+}
+
+// SetVPNDNSResolverForTest overrides the DNS lookup function used when checking domain matches against VPN public /32 routes.
+func (d *Dispatcher) SetVPNDNSResolverForTest(fn func(host string) []net.IP) {
+	d.mu.Lock()
+	d.vpnDNSResolver = fn
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) matchVPNTunnelHost(host string, vpnTunnels []compiledVPNTunnel, allowPublicDNSLookup bool) (compiledVPNTunnel, bool) {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || h == "localhost" || len(vpnTunnels) == 0 {
+		return compiledVPNTunnel{}, false
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		ip4 := ip.To4()
+		if ip4 == nil {
+			return compiledVPNTunnel{}, false
+		}
+		for _, vt := range vpnTunnels {
+			for _, n := range vt.nets {
+				if n.Contains(ip4) {
+					return vt, true
+				}
+			}
+		}
+		return compiledVPNTunnel{}, false
+	}
+
+	for _, vt := range vpnTunnels {
+		if len(vt.domains) > 0 && model.MatchDomainSuffixList(h, vt.domains) {
+			return vt, true
+		}
+	}
+
+	if !allowPublicDNSLookup {
+		return compiledVPNTunnel{}, false
+	}
+	anyPublic := false
+	for _, vt := range vpnTunnels {
+		if len(vt.publicNets) > 0 {
+			anyPublic = true
+			break
+		}
+	}
+	if !anyPublic {
+		return compiledVPNTunnel{}, false
+	}
+
+	now := time.Now().Unix()
+	d.vpnDNSCacheMu.Lock()
+	if ent, ok := d.vpnDNSCache[h]; ok && ent.expireUnix > now {
+		d.vpnDNSCacheMu.Unlock()
+		if ent.matchedIdx >= 0 && ent.matchedIdx < len(vpnTunnels) {
+			return vpnTunnels[ent.matchedIdx], true
+		}
+		return compiledVPNTunnel{}, false
+	}
+	d.vpnDNSCacheMu.Unlock()
+
+	d.mu.RLock()
+	customRes := d.vpnDNSResolver
+	d.mu.RUnlock()
+
+	var resolvedIPs []net.IP
+	if customRes != nil {
+		resolvedIPs = customRes(h)
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 650*time.Millisecond)
+		addrs, err := net.DefaultResolver.LookupIPAddr(ctx, h)
+		cancel()
+		if err == nil {
+			for _, a := range addrs {
+				if ip4 := a.IP.To4(); ip4 != nil && !(ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19)) {
+					resolvedIPs = append(resolvedIPs, ip4)
+				}
+			}
+		}
+		if len(resolvedIPs) == 0 {
+			dCtx, dCancel := context.WithTimeout(context.Background(), 650*time.Millisecond)
+			directRes := &net.Resolver{
+				PreferGo: true,
+				Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					dl := net.Dialer{Timeout: 550 * time.Millisecond}
+					return dl.DialContext(ctx, "udp4", "223.5.5.5:53")
+				},
+			}
+			if dAddrs, dErr := directRes.LookupIPAddr(dCtx, h); dErr == nil {
+				for _, a := range dAddrs {
+					if ip4 := a.IP.To4(); ip4 != nil && !(ip4[0] == 198 && (ip4[1] == 18 || ip4[1] == 19)) {
+						resolvedIPs = append(resolvedIPs, ip4)
+					}
+				}
+			}
+			dCancel()
+		}
+	}
+
+	matchedIdx := -1
+	for _, ip4 := range resolvedIPs {
+		for idx, vt := range vpnTunnels {
+			for _, pn := range vt.publicNets {
+				if pn.Contains(ip4) {
+					matchedIdx = idx
+					break
+				}
+			}
+			if matchedIdx >= 0 {
+				break
+			}
+		}
+		if matchedIdx >= 0 {
+			break
+		}
+	}
+
+	d.vpnDNSCacheMu.Lock()
+	if d.vpnDNSCache == nil || len(d.vpnDNSCache) > 512 {
+		d.vpnDNSCache = map[string]vpnDNSCacheEntry{}
+	}
+	d.vpnDNSCache[h] = vpnDNSCacheEntry{
+		matchedIdx: matchedIdx,
+		expireUnix: now + 60,
+	}
+	d.vpnDNSCacheMu.Unlock()
+
+	if matchedIdx >= 0 && matchedIdx < len(vpnTunnels) {
+		return vpnTunnels[matchedIdx], true
+	}
+	return compiledVPNTunnel{}, false
+}
+
 func (d *Dispatcher) SetBypassApps(apps []model.SeriesApp) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -436,7 +683,14 @@ func (d *Dispatcher) handleConn(client net.Conn) {
 	customRules := d.customRules
 	cnDomains := d.cnDomains
 	bypassDomains := d.bypassDomains
+	bypassCIDRs := d.bypassCIDRs
 	bypassApps := d.bypassApps
+	vpnTunnels := d.vpnTunnels
+	hasPublicVPN := d.hasPublicVPNRoutes
+	globalResActive := d.globalResActive
+	globalResPriID := d.globalResPriID
+	globalResBakID := d.globalResBakID
+	globalResFailMode := d.globalResFailMode
 	physNIC := d.physNIC
 	proxies := d.proxies
 	httpPort := d.upstreamHTTPPort
@@ -448,7 +702,7 @@ func (d *Dispatcher) handleConn(client net.Conn) {
 	var passthroughHost string
 	var cachedProc *procmap.ProcessInfo
 
-	// 0. Highest-Priority Forced-Direct Apps & Processes (bypass Residential Series, Clash Global/Rule, and TUN)
+	// 0a. Highest-Priority Forced-Direct Apps & Processes (bypass Residential Series, Clash Global/Rule, and TUN)
 	if len(bypassApps) > 0 {
 		pinfo := procmap.LookupClientProcess(clientPort)
 		if matched, bypassEntry := procmap.MatchesBypassApps(pinfo, bypassApps); matched {
@@ -458,9 +712,82 @@ func (d *Dispatcher) handleConn(client net.Conn) {
 		cachedProc = &pinfo
 	}
 
+	// 0b. Priority-0 Managed OpenVPN & Corporate VPN Split-Tunnel Protection (ahead of Global Residential, Series, and Clash)
+	if len(vpnTunnels) > 0 {
+		br := bufio.NewReaderSize(client, 8192)
+		_ = client.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+		first, pErr := br.Peek(1)
+		_ = client.SetReadDeadline(time.Time{})
+		if pErr != nil || len(first) == 0 {
+			return
+		}
+		allowPubDNS := hasPublicVPN && (!globalResActive || d.vpnDNSResolver != nil)
+		if first[0] != 0x05 && first[0] != 0x04 {
+			prefixBytes, host := peekHTTPProxyHost(br)
+			passthroughHost = host
+			reconstructed := io.MultiReader(bytes.NewReader(prefixBytes), br)
+			if host != "" {
+				// Skip public-DNS resolution if host is explicitly claimed by an enabled Residential Series template
+				canResolvePub := allowPubDNS
+				if canResolvePub && len(domainGroups) > 0 {
+					if matchedSer, _ := model.MatchDomain(host, domainGroups); matchedSer {
+						canResolvePub = false
+					}
+				}
+				if vt, okVPN := d.matchVPNTunnelHost(host, vpnTunnels, canResolvePub); okVPN {
+					var pinfo procmap.ProcessInfo
+					if cachedProc != nil {
+						pinfo = *cachedProc
+					} else {
+						pinfo = procmap.LookupClientProcess(clientPort)
+					}
+					d.handleForcedDirectBypassWithLabels(&prefixedConn{Conn: client, r: reconstructed}, pinfo, model.SeriesApp{AppName: pinfo.ProcessName, AppPath: pinfo.AppBundlePath}, vt.ruleLabel, vt.exitLabel)
+					return
+				}
+			}
+			client = &prefixedConn{Conn: client, r: reconstructed}
+			clientReader = client
+		} else if first[0] == 0x05 {
+			var pinfo procmap.ProcessInfo
+			if cachedProc != nil {
+				pinfo = *cachedProc
+			} else {
+				pinfo = procmap.LookupClientProcess(clientPort)
+				cachedProc = &pinfo
+			}
+			handled, nextConn := d.tryHandleVPNTunnelSOCKS5(client, br, pinfo, vpnTunnels, domainGroups, allowPubDNS)
+			if handled {
+				return
+			}
+			client = nextConn
+			clientReader = client
+		} else {
+			client = &prefixedConn{Conn: client, r: br}
+			clientReader = client
+		}
+	}
+
 	targetPort := httpPort
 	if targetPort <= 0 {
 		targetPort = socksPort
+	}
+
+	// 0.5. Global Residential Mode: route 100% of non-LAN / non-bypass traffic (including CN domains & raw public IPs)
+	// through the selected global residential exit with primary/backup failover and strict IP-leak Kill-Switch.
+	if globalResActive {
+		var pinfo procmap.ProcessInfo
+		if cachedProc != nil {
+			pinfo = *cachedProc
+		} else {
+			pinfo = procmap.LookupClientProcess(clientPort)
+			cachedProc = &pinfo
+		}
+		d.handleGlobalResidentialConn(
+			client, pinfo, bypassDomains, bypassCIDRs, physNIC, proxies,
+			globalResPriID, globalResBakID, globalResFailMode,
+			httpPort, socksPort, useLo2,
+		)
+		return
 	}
 
 	// 1. Pinned App attribution first (with safe CN / private-IP bypass, primary/backup failover, and strict Kill-Switch)
@@ -599,11 +926,7 @@ func (d *Dispatcher) handleConn(client net.Conn) {
 	} else {
 		pinfo = procmap.LookupClientProcess(clientPort)
 	}
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	if useLo2 {
-		dialer.LocalAddr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 0}
-	}
-	upstream, err := dialer.Dial("tcp4", "127.0.0.1:"+strconv.Itoa(targetPort))
+	upstream, err := dialPassthroughLoopback(targetPort, useLo2)
 	if err != nil {
 		return
 	}
@@ -699,6 +1022,14 @@ func isHTTPUpgradeRequest(req *http.Request) bool {
 }
 
 func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.ProcessInfo, entry model.SeriesApp, physNIC string) {
+	exitLabel := "直连"
+	if physNIC != "" {
+		exitLabel = "直连 (" + physNIC + ")"
+	}
+	d.handleForcedDirectBypassWithLabels(client, pinfo, entry, "强制直连", exitLabel)
+}
+
+func (d *Dispatcher) handleForcedDirectBypassWithLabels(client net.Conn, pinfo procmap.ProcessInfo, entry model.SeriesApp, ruleLabel, exitLabel string) {
 	br := bufio.NewReaderSize(client, 32*1024)
 	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
 	first, err := br.Peek(1)
@@ -714,13 +1045,15 @@ func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.Pro
 	if iconPath == "" && !model.IsBareProcessName(entry.AppPath) {
 		iconPath = strings.TrimSpace(entry.AppPath)
 	}
-	exitLabel := "直连"
-	if physNIC != "" {
-		exitLabel = "直连 (" + physNIC + ")"
+	if strings.TrimSpace(ruleLabel) == "" {
+		ruleLabel = "强制直连"
+	}
+	if strings.TrimSpace(exitLabel) == "" {
+		exitLabel = "直连"
 	}
 
 	if first[0] == 0x05 {
-		d.handleForcedDirectSOCKS5(client, br, pinfo.PID, dispName, iconPath, exitLabel)
+		d.handleForcedDirectSOCKS5WithLabel(client, br, pinfo.PID, dispName, iconPath, ruleLabel, exitLabel)
 		return
 	}
 
@@ -762,7 +1095,7 @@ func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.Pro
 				_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 				return
 			}
-			d.RecordGeneralHit("direct", "强制直连", dispName, iconPath, hostLabel, exitLabel, pinfo.PID)
+			d.RecordGeneralHit("direct", ruleLabel, dispName, iconPath, hostLabel, exitLabel, pinfo.PID)
 			d.trackForcedDirect(client, upstream, true)
 			defer func() {
 				d.trackForcedDirect(client, upstream, false)
@@ -812,7 +1145,7 @@ func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.Pro
 				_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 				return
 			}
-			d.RecordGeneralHit("direct", "强制直连", dispName, iconPath, hostLabel, exitLabel, pinfo.PID)
+			d.RecordGeneralHit("direct", ruleLabel, dispName, iconPath, hostLabel, exitLabel, pinfo.PID)
 			d.trackForcedDirect(client, upstream, true)
 			defer func() {
 				d.trackForcedDirect(client, upstream, false)
@@ -865,7 +1198,7 @@ func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.Pro
 			return
 		}
 		if reqIdx == 0 || hostLabel != lastRecordedHost {
-			d.RecordGeneralHit("direct", "强制直连", dispName, iconPath, hostLabel, exitLabel, pinfo.PID)
+			d.RecordGeneralHit("direct", ruleLabel, dispName, iconPath, hostLabel, exitLabel, pinfo.PID)
 			lastRecordedHost = hostLabel
 		}
 		resp.Header.Del("Proxy-Connection")
@@ -886,6 +1219,15 @@ func (d *Dispatcher) handleForcedDirectSOCKS5(
 	br *bufio.Reader,
 	pid int,
 	dispName, iconPath, exitLabel string,
+) {
+	d.handleForcedDirectSOCKS5WithLabel(client, br, pid, dispName, iconPath, "强制直连", exitLabel)
+}
+
+func (d *Dispatcher) handleForcedDirectSOCKS5WithLabel(
+	client net.Conn,
+	br *bufio.Reader,
+	pid int,
+	dispName, iconPath, ruleLabel, exitLabel string,
 ) {
 	var hdr [2]byte
 	if _, err := io.ReadFull(br, hdr[:]); err != nil || hdr[0] != 0x05 || hdr[1] == 0 {
@@ -967,13 +1309,519 @@ func (d *Dispatcher) handleForcedDirectSOCKS5(
 	if hostLabel == "" {
 		hostLabel = targetAddr
 	}
-	d.RecordGeneralHit("direct", "强制直连", dispName, iconPath, hostLabel, exitLabel, pid)
+	d.RecordGeneralHit("direct", ruleLabel, dispName, iconPath, hostLabel, exitLabel, pid)
 	d.trackForcedDirect(client, upstream, true)
 	defer func() {
 		d.trackForcedDirect(client, upstream, false)
 		_ = upstream.Close()
 	}()
 	pipeBidirectional(client, upstream, br)
+}
+
+type socks5ReplayConn struct {
+	net.Conn
+	r               io.Reader
+	swallowAuthResp bool
+}
+
+func (sc *socks5ReplayConn) Read(p []byte) (int, error) {
+	return sc.r.Read(p)
+}
+
+func (sc *socks5ReplayConn) Write(p []byte) (int, error) {
+	if sc.swallowAuthResp && len(p) >= 2 && p[0] == 0x05 && p[1] == 0x00 {
+		sc.swallowAuthResp = false
+		if len(p) == 2 {
+			return 2, nil
+		}
+		n, err := sc.Conn.Write(p[2:])
+		return n + 2, err
+	}
+	return sc.Conn.Write(p)
+}
+
+func (d *Dispatcher) tryHandleVPNTunnelSOCKS5(
+	client net.Conn,
+	br *bufio.Reader,
+	pinfo procmap.ProcessInfo,
+	vpnTunnels []compiledVPNTunnel,
+	domainGroups []model.DomainRuleGroup,
+	allowPubDNS bool,
+) (bool, net.Conn) {
+	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var hdr [2]byte
+	if _, err := io.ReadFull(br, hdr[:]); err != nil || hdr[0] != 0x05 || hdr[1] == 0 {
+		_ = client.SetReadDeadline(time.Time{})
+		return true, client
+	}
+	methods := make([]byte, hdr[1])
+	if _, err := io.ReadFull(br, methods); err != nil {
+		_ = client.SetReadDeadline(time.Time{})
+		return true, client
+	}
+	supportsNoAuth := false
+	for _, m := range methods {
+		if m == 0x00 {
+			supportsNoAuth = true
+			break
+		}
+	}
+	if !supportsNoAuth {
+		_ = client.SetReadDeadline(time.Time{})
+		_, _ = client.Write([]byte{0x05, 0xFF})
+		return true, client
+	}
+	if _, err := client.Write([]byte{0x05, 0x00}); err != nil {
+		_ = client.SetReadDeadline(time.Time{})
+		return true, client
+	}
+
+	var reqHdr [4]byte
+	if _, err := io.ReadFull(br, reqHdr[:]); err != nil {
+		_ = client.SetReadDeadline(time.Time{})
+		return true, client
+	}
+	var rawReq bytes.Buffer
+	rawReq.Write(reqHdr[:])
+	var host string
+	switch reqHdr[3] {
+	case 0x01:
+		var ip4 [4]byte
+		if _, err := io.ReadFull(br, ip4[:]); err != nil {
+			_ = client.SetReadDeadline(time.Time{})
+			return true, client
+		}
+		rawReq.Write(ip4[:])
+		host = net.IP(ip4[:]).String()
+	case 0x03:
+		var l [1]byte
+		if _, err := io.ReadFull(br, l[:]); err != nil {
+			_ = client.SetReadDeadline(time.Time{})
+			return true, client
+		}
+		dom := make([]byte, l[0])
+		if _, err := io.ReadFull(br, dom); err != nil {
+			_ = client.SetReadDeadline(time.Time{})
+			return true, client
+		}
+		rawReq.WriteByte(l[0])
+		rawReq.Write(dom)
+		host = string(dom)
+	case 0x04:
+		var ip6 [16]byte
+		if _, err := io.ReadFull(br, ip6[:]); err != nil {
+			_ = client.SetReadDeadline(time.Time{})
+			return true, client
+		}
+		rawReq.Write(ip6[:])
+		host = net.IP(ip6[:]).String()
+	default:
+		_ = client.SetReadDeadline(time.Time{})
+		_, _ = client.Write([]byte{0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return true, client
+	}
+	var pBytes [2]byte
+	if _, err := io.ReadFull(br, pBytes[:]); err != nil {
+		_ = client.SetReadDeadline(time.Time{})
+		return true, client
+	}
+	rawReq.Write(pBytes[:])
+	_ = client.SetReadDeadline(time.Time{})
+
+	if reqHdr[1] == 0x01 && host != "" {
+		canResolvePub := allowPubDNS
+		if canResolvePub && len(domainGroups) > 0 {
+			if matchedSer, _ := model.MatchDomain(host, domainGroups); matchedSer {
+				canResolvePub = false
+			}
+		}
+		if vt, okVPN := d.matchVPNTunnelHost(host, vpnTunnels, canResolvePub); okVPN {
+			dstPort := int(pBytes[0])<<8 | int(pBytes[1])
+			targetAddr := net.JoinHostPort(host, strconv.Itoa(dstPort))
+			upstream, dErr := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+			if dErr != nil {
+				_, _ = client.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+				return true, client
+			}
+			if _, wErr := client.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); wErr != nil {
+				_ = upstream.Close()
+				return true, client
+			}
+			hostLabel := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+			if hostLabel == "" {
+				hostLabel = targetAddr
+			}
+			d.RecordGeneralHit("direct", vt.ruleLabel, pinfo.ProcessName, pinfo.AppBundlePath, hostLabel, vt.exitLabel, pinfo.PID)
+			d.trackForcedDirect(client, upstream, true)
+			defer func() {
+				d.trackForcedDirect(client, upstream, false)
+				_ = upstream.Close()
+			}()
+			pipeBidirectional(client, upstream, br)
+			return true, client
+		}
+	}
+
+	var replay bytes.Buffer
+	replay.Write([]byte{0x05, 0x01, 0x00})
+	replay.Write(rawReq.Bytes())
+	return false, &socks5ReplayConn{
+		Conn:            client,
+		r:               io.MultiReader(&replay, br),
+		swallowAuthResp: true,
+	}
+}
+
+func isGlobalResidentialBypassHost(host string, bypassDomains []string, bypassCIDRs []*net.IPNet) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" {
+		return false
+	}
+	if h == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() {
+			return true
+		}
+		for _, ipNet := range bypassCIDRs {
+			if ipNet != nil && ipNet.Contains(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	return model.MatchDomainSuffixList(h, bypassDomains)
+}
+
+func (d *Dispatcher) handleGlobalResidentialConn(
+	client net.Conn,
+	pinfo procmap.ProcessInfo,
+	bypassDomains []string,
+	bypassCIDRs []*net.IPNet,
+	physNIC string,
+	proxies map[string]model.ResidentialProxy,
+	primaryID, backupID, failMode string,
+	httpPort, socksPort int,
+	useLo2 bool,
+) {
+	br := bufio.NewReaderSize(client, 8192)
+	_ = client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	first, peekErr := br.Peek(1)
+	_ = client.SetReadDeadline(time.Time{})
+	if peekErr != nil || len(first) == 0 {
+		return
+	}
+
+	effFailMode := model.EffectiveSeriesFailMode(failMode)
+	candidates := d.ResolveResidentialCandidates(proxies, primaryID, backupID)
+
+	if first[0] == 0x05 {
+		d.handleGlobalResidentialSOCKS5(
+			client, br, pinfo, bypassDomains, bypassCIDRs, physNIC,
+			candidates, primaryID, effFailMode, socksPort, httpPort, useLo2,
+		)
+		return
+	}
+
+	if first[0] == 0x04 {
+		// SOCKS4 / SOCKS4a: forward directly to primary/backup mixed local port (supports SOCKS4 natively).
+		for _, cand := range candidates {
+			upstream, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(cand.LocalPort), 5*time.Second)
+			if err != nil {
+				d.MarkProxyUnhealthy(cand.ID, 60*time.Second)
+				continue
+			}
+			d.ClearProxyUnhealthy(cand.ID)
+			exitLabel := cand.Name
+			if primaryID != "" && cand.ID != primaryID {
+				exitLabel = cand.Name + " [备用容灾]"
+			}
+			targetLabel := pinfo.ProcessName
+			if targetLabel == "" {
+				targetLabel = "SOCKS4"
+			}
+			d.RecordCustomHit("global", "__global__", "全局家宽", pinfo.ProcessName, pinfo.AppBundlePath, targetLabel, exitLabel, pinfo.PID)
+			var upPort uint16
+			if la, ok := upstream.LocalAddr().(*net.TCPAddr); ok {
+				upPort = uint16(la.Port)
+			}
+			d.RegisterResidentialPort(upPort, ResidentialPortMeta{
+				MatchType:  "global",
+				SeriesID:   "__global__",
+				SeriesName: "全局家宽",
+				ProxyID:    cand.ID,
+				ProxyName:  cand.Name,
+				Proc:       pinfo,
+			})
+			defer func() {
+				_ = upstream.Close()
+				d.FinishResidentialPort(upPort)
+			}()
+			pipeBidirectional(client, upstream, br)
+			return
+		}
+		if effFailMode == model.SeriesFailModeFallbackProxy {
+			fbPort := socksPort
+			if fbPort <= 0 {
+				fbPort = httpPort
+			}
+			if fbPort > 0 {
+				d.forwardPassthroughStream(client, br, "", pinfo, fbPort, useLo2)
+				return
+			}
+		}
+		d.RecordCustomHit("global", "__global__", "全局家宽", pinfo.ProcessName, pinfo.AppBundlePath, "SOCKS4", "防泄漏熔断阻断", pinfo.PID)
+		_, _ = client.Write([]byte{0x00, 0x5B, 0, 0, 0, 0, 0, 0})
+		return
+	}
+
+	prefixBytes, host := peekHTTPProxyHost(br)
+	if host != "" && isGlobalResidentialBypassHost(host, bypassDomains, bypassCIDRs) {
+		reconstructed := &prefixedConn{
+			Conn: client,
+			r:    io.MultiReader(bytes.NewReader(prefixBytes), br),
+		}
+		d.handleForcedDirectBypass(reconstructed, pinfo, model.SeriesApp{AppName: pinfo.ProcessName, AppPath: pinfo.AppBundlePath}, physNIC)
+		return
+	}
+
+	targetLabel := host
+	if targetLabel == "" {
+		targetLabel = pinfo.ProcessName
+	}
+	if targetLabel == "" {
+		targetLabel = "HTTP"
+	}
+	if d.dispatchResidentialHTTPWithFailover(
+		client, br, prefixBytes, candidates, primaryID, effFailMode,
+		"global", "__global__", "全局家宽", host, targetLabel, pinfo,
+	) {
+		return
+	}
+
+	// Only reached when effFailMode == fallback_proxy and all residential nodes failed
+	fbPort := httpPort
+	if fbPort <= 0 {
+		fbPort = socksPort
+	}
+	if fbPort > 0 {
+		d.forwardPassthroughStream(client, io.MultiReader(bytes.NewReader(prefixBytes), br), host, pinfo, fbPort, useLo2)
+		return
+	}
+	d.RecordCustomHit("global", "__global__", "全局家宽", pinfo.ProcessName, pinfo.AppBundlePath, targetLabel, "防泄漏熔断阻断", pinfo.PID)
+	_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+}
+
+func dialPassthroughLoopback(targetPort int, useLo2 bool) (net.Conn, error) {
+	addr := "127.0.0.1:" + strconv.Itoa(targetPort)
+	if useLo2 {
+		dLo2 := net.Dialer{
+			Timeout:   5 * time.Second,
+			LocalAddr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 0},
+		}
+		if c, err := dLo2.Dial("tcp4", addr); err == nil {
+			return c, nil
+		}
+	}
+	return net.DialTimeout("tcp4", addr, 5*time.Second)
+}
+
+type prefixedConn struct {
+	net.Conn
+	r io.Reader
+}
+
+func (pc *prefixedConn) Read(p []byte) (int, error) {
+	return pc.r.Read(p)
+}
+
+func (d *Dispatcher) forwardPassthroughStream(
+	client net.Conn,
+	clientReader io.Reader,
+	passthroughHost string,
+	pinfo procmap.ProcessInfo,
+	targetPort int,
+	useLo2 bool,
+) {
+	d.passthroughHits.Add(1)
+	upstream, err := dialPassthroughLoopback(targetPort, useLo2)
+	if err != nil {
+		return
+	}
+	var upPort uint16
+	if la, ok := upstream.LocalAddr().(*net.TCPAddr); ok {
+		upPort = uint16(la.Port)
+	}
+	meta := d.registerPassthroughPort(upPort, passthroughHost, pinfo)
+	d.trackPassthrough(client, upstream, true)
+	defer func() {
+		d.trackPassthrough(client, upstream, false)
+		_ = upstream.Close()
+		d.finishPassthroughPort(upPort, meta)
+	}()
+	pipeBidirectional(client, upstream, clientReader)
+}
+
+func (d *Dispatcher) handleGlobalResidentialSOCKS5(
+	client net.Conn,
+	br *bufio.Reader,
+	pinfo procmap.ProcessInfo,
+	bypassDomains []string,
+	bypassCIDRs []*net.IPNet,
+	physNIC string,
+	candidates []model.ResidentialProxy,
+	primaryID, effFailMode string,
+	socksPort, httpPort int,
+	useLo2 bool,
+) {
+	_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var hdr [2]byte
+	if _, err := io.ReadFull(br, hdr[:]); err != nil || hdr[0] != 0x05 || hdr[1] == 0 {
+		_ = client.SetReadDeadline(time.Time{})
+		return
+	}
+	methods := make([]byte, hdr[1])
+	if _, err := io.ReadFull(br, methods); err != nil {
+		_ = client.SetReadDeadline(time.Time{})
+		return
+	}
+	supportsNoAuth := false
+	for _, m := range methods {
+		if m == 0x00 {
+			supportsNoAuth = true
+			break
+		}
+	}
+	if !supportsNoAuth {
+		_, _ = client.Write([]byte{0x05, 0xFF})
+		return
+	}
+	if _, err := client.Write([]byte{0x05, 0x00}); err != nil {
+		return
+	}
+
+	var reqHdr [4]byte
+	if _, err := io.ReadFull(br, reqHdr[:]); err != nil {
+		return
+	}
+	var rawReq bytes.Buffer
+	rawReq.Write(reqHdr[:])
+	var host string
+	switch reqHdr[3] {
+	case 0x01:
+		var ip4 [4]byte
+		if _, err := io.ReadFull(br, ip4[:]); err != nil {
+			return
+		}
+		rawReq.Write(ip4[:])
+		host = net.IP(ip4[:]).String()
+	case 0x03:
+		var l [1]byte
+		if _, err := io.ReadFull(br, l[:]); err != nil {
+			return
+		}
+		dom := make([]byte, l[0])
+		if _, err := io.ReadFull(br, dom); err != nil {
+			return
+		}
+		rawReq.WriteByte(l[0])
+		rawReq.Write(dom)
+		host = string(dom)
+	case 0x04:
+		var ip6 [16]byte
+		if _, err := io.ReadFull(br, ip6[:]); err != nil {
+			return
+		}
+		rawReq.Write(ip6[:])
+		host = net.IP(ip6[:]).String()
+	default:
+		_, _ = client.Write([]byte{0x05, 0x08, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+	var pBytes [2]byte
+	if _, err := io.ReadFull(br, pBytes[:]); err != nil {
+		return
+	}
+	rawReq.Write(pBytes[:])
+	_ = client.SetReadDeadline(time.Time{})
+
+	if reqHdr[1] != 0x01 {
+		_, _ = client.Write([]byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		return
+	}
+
+	dstPort := int(pBytes[0])<<8 | int(pBytes[1])
+	if host != "" && isGlobalResidentialBypassHost(host, bypassDomains, bypassCIDRs) {
+		targetAddr := net.JoinHostPort(host, strconv.Itoa(dstPort))
+		upstream, dErr := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+		if dErr != nil {
+			_, _ = client.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		if _, wErr := client.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); wErr != nil {
+			_ = upstream.Close()
+			return
+		}
+		exitLabel := "直连"
+		if physNIC != "" {
+			exitLabel = "直连 (" + physNIC + ")"
+		}
+		d.RecordGeneralHit("direct", "不代理池直连", pinfo.ProcessName, pinfo.AppBundlePath, host, exitLabel, pinfo.PID)
+		d.trackForcedDirect(client, upstream, true)
+		defer func() {
+			d.trackForcedDirect(client, upstream, false)
+			_ = upstream.Close()
+		}()
+		pipeBidirectional(client, upstream, br)
+		return
+	}
+
+	targetLabel := host
+	if targetLabel == "" {
+		targetLabel = pinfo.ProcessName
+	}
+	if targetLabel == "" {
+		targetLabel = "SOCKS5"
+	}
+	if d.dialResidentialSOCKS5Candidates(
+		client, br, rawReq.Bytes(), candidates, primaryID, effFailMode,
+		"global", "__global__", "全局家宽", host, targetLabel, pinfo,
+	) {
+		return
+	}
+
+	// Only reached when effFailMode == fallback_proxy and all residential nodes failed
+	fbPort := socksPort
+	if fbPort <= 0 {
+		fbPort = httpPort
+	}
+	if fbPort > 0 {
+		d.passthroughHits.Add(1)
+		upstream, err := dialPassthroughLoopback(fbPort, useLo2)
+		if err != nil {
+			_, _ = client.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		var upPort uint16
+		if la, ok := upstream.LocalAddr().(*net.TCPAddr); ok {
+			upPort = uint16(la.Port)
+		}
+		meta := d.registerPassthroughPort(upPort, host, pinfo)
+		defer func() {
+			_ = upstream.Close()
+			d.finishPassthroughPort(upPort, meta)
+		}()
+		if !forwardSOCKS5Request(upstream, rawReq.Bytes()) {
+			_, _ = client.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+			return
+		}
+		pipeBidirectional(client, upstream, br)
+		return
+	}
+
+	d.RecordCustomHit("global", "__global__", "全局家宽", pinfo.ProcessName, pinfo.AppBundlePath, targetLabel, "防泄漏熔断阻断", pinfo.PID)
+	_, _ = client.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 }
 
 func isSafeCNOrPrivateHost(host string, bypassDomains []string, domainGroups []model.DomainRuleGroup, customRules []model.ClashCustomRule, cnDomains []string) bool {
@@ -1101,11 +1949,7 @@ func (d *Dispatcher) handleSOCKS5DomainDispatch(
 	}
 	d.passthroughHits.Add(1)
 	pinfo := procmap.LookupClientProcess(clientPort)
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	if useLo2 {
-		dialer.LocalAddr = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 0}
-	}
-	upstream, err := dialer.Dial("tcp4", "127.0.0.1:"+strconv.Itoa(fbPort))
+	upstream, err := dialPassthroughLoopback(fbPort, useLo2)
 	if err != nil {
 		return true
 	}

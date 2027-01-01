@@ -43,6 +43,9 @@ const (
 	DirectDNSModeDoH    = "doh"    // Force encrypted DoH (https://223.5.5.5/dns-query)
 	DirectDNSModeSystem = "system" // Force physical NIC DHCP/system DNS (udp://<nic_dns>:53, fallback 223.5.5.5:53)
 
+	ResidentialModeSeries = "series" // Default: route only apps/domains matched by enabled Series templates
+	ResidentialModeGlobal = "global" // Route 100% of non-LAN/non-bypass traffic through the selected residential proxy
+
 	SeriesFailModeStrict        = "strict"         // Default: block traffic if primary & backup residential nodes both fail (never leak IP)
 	SeriesFailModeFallbackProxy = "fallback_proxy" // Optional: fall back to general Clash proxy if primary & backup residential nodes both fail
 
@@ -189,25 +192,106 @@ type UpdateConfig struct {
 
 // AppConfig is the persisted state on disk.
 type AppConfig struct {
-	Enabled                bool               `json:"enabled"`
-	AutoStart              bool               `json:"auto_start,omitempty"`
-	TunEnabled             bool               `json:"tun_enabled"`
-	ListenAddr             string             `json:"listen_addr"`
-	DispatcherPort         int                `json:"dispatcher_port"`
-	NextLocalPort          int                `json:"next_local_port"`
-	EngineCore             string             `json:"engine_core,omitempty"`
-	DirectDNSMode          string             `json:"direct_dns_mode,omitempty"`
-	ResidentialTransitMode string             `json:"residential_transit_mode,omitempty"`
-	ResidentialTransitURI  string             `json:"residential_transit_uri,omitempty"`
-	AutoTransitIntervalMin int                `json:"auto_transit_interval_min,omitempty"`
-	BypassEntries          []string           `json:"bypass_entries,omitempty"`
-	BypassCustomized       bool               `json:"bypass_customized,omitempty"`
-	BypassApps             []SeriesApp        `json:"bypass_apps,omitempty"`
-	Proxies                []ResidentialProxy `json:"proxies"`
-	Rules                  []AppRule          `json:"rules"`
-	Series                 []Series           `json:"series"`
-	Clash                  ClashConfig        `json:"clash"`
-	Update                 UpdateConfig       `json:"update,omitempty"`
+	Enabled                  bool               `json:"enabled"`
+	ResidentialMode          string             `json:"residential_mode,omitempty"`
+	GlobalResidentialProxyID string             `json:"global_residential_proxy_id,omitempty"`
+	GlobalBackupProxyID      string             `json:"global_backup_proxy_id,omitempty"`
+	GlobalFailMode           string             `json:"global_fail_mode,omitempty"`
+	AutoStart                bool               `json:"auto_start,omitempty"`
+	TunEnabled               bool               `json:"tun_enabled"`
+	ListenAddr               string             `json:"listen_addr"`
+	DispatcherPort           int                `json:"dispatcher_port"`
+	NextLocalPort            int                `json:"next_local_port"`
+	EngineCore               string             `json:"engine_core,omitempty"`
+	DirectDNSMode            string             `json:"direct_dns_mode,omitempty"`
+	ResidentialTransitMode   string             `json:"residential_transit_mode,omitempty"`
+	ResidentialTransitURI    string             `json:"residential_transit_uri,omitempty"`
+	AutoTransitIntervalMin   int                `json:"auto_transit_interval_min,omitempty"`
+	BypassEntries            []string           `json:"bypass_entries,omitempty"`
+	BypassCustomized         bool               `json:"bypass_customized,omitempty"`
+	BypassApps               []SeriesApp        `json:"bypass_apps,omitempty"`
+	Proxies                  []ResidentialProxy `json:"proxies"`
+	Rules                    []AppRule          `json:"rules"`
+	Series                   []Series           `json:"series"`
+	Clash                    ClashConfig        `json:"clash"`
+	OpenVPN                  OpenVPNConfig      `json:"openvpn,omitempty"`
+	Update                   UpdateConfig       `json:"update,omitempty"`
+}
+
+// EffectiveResidentialMode returns the normalized residential routing mode ("series" by default, or "global").
+func EffectiveResidentialMode(cfg AppConfig) string {
+	if strings.EqualFold(strings.TrimSpace(cfg.ResidentialMode), ResidentialModeGlobal) {
+		return ResidentialModeGlobal
+	}
+	return ResidentialModeSeries
+}
+
+// ParseResidentialMode validates a user-supplied residential_mode value ("series" or "global").
+func ParseResidentialMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", ResidentialModeSeries:
+		return ResidentialModeSeries, true
+	case ResidentialModeGlobal:
+		return ResidentialModeGlobal, true
+	default:
+		return "", false
+	}
+}
+
+// ResolveGlobalResidentialSelection resolves the active primary/backup residential proxy IDs and failure mode
+// for Global Residential Mode, falling back to the first configured residential proxy when unset.
+func ResolveGlobalResidentialSelection(cfg AppConfig) (primaryID, backupID, failMode string, ok bool) {
+	failMode = EffectiveSeriesFailMode(cfg.GlobalFailMode)
+	if len(cfg.Proxies) == 0 {
+		return "", "", failMode, false
+	}
+	valid := make(map[string]bool, len(cfg.Proxies))
+	for _, p := range cfg.Proxies {
+		if p.ID != "" {
+			valid[p.ID] = true
+		}
+	}
+	pri := strings.TrimSpace(cfg.GlobalResidentialProxyID)
+	bak := strings.TrimSpace(cfg.GlobalBackupProxyID)
+	if bak != "" && !valid[bak] {
+		bak = ""
+	}
+	if pri != "" && !valid[pri] {
+		if bak != "" {
+			pri = bak
+			bak = ""
+		} else {
+			pri = ""
+		}
+	}
+	if pri == "" {
+		pri = cfg.Proxies[0].ID
+	}
+	if bak == pri {
+		bak = ""
+	}
+	return pri, bak, failMode, pri != ""
+}
+
+// NormalizeGlobalResidential ensures Global Residential Mode fields remain consistent with cfg.Proxies.
+func NormalizeGlobalResidential(cfg *AppConfig) {
+	if cfg == nil {
+		return
+	}
+	cfg.ResidentialMode = EffectiveResidentialMode(*cfg)
+	pri, bak, failMode, _ := ResolveGlobalResidentialSelection(*cfg)
+	cfg.GlobalResidentialProxyID = pri
+	cfg.GlobalBackupProxyID = bak
+	cfg.GlobalFailMode = failMode
+}
+
+// IsGlobalResidentialActive reports whether Global Residential Mode is switched on with at least one valid residential proxy.
+func IsGlobalResidentialActive(cfg AppConfig) bool {
+	if !cfg.Enabled || EffectiveResidentialMode(cfg) != ResidentialModeGlobal {
+		return false
+	}
+	_, _, _, ok := ResolveGlobalResidentialSelection(cfg)
+	return ok
 }
 
 // EffectiveEngineCore returns the normalized proxy kernel selection ("traffic-box" by default, or "sing-box").
@@ -590,6 +674,8 @@ func NormalizeListenAddr(raw string) string {
 func DefaultConfig() AppConfig {
 	return AppConfig{
 		Enabled:                true,
+		ResidentialMode:        ResidentialModeSeries,
+		GlobalFailMode:         SeriesFailModeStrict,
 		TunEnabled:             true,
 		ListenAddr:             DefaultListenAddr,
 		DispatcherPort:         DefaultDispatcherPort,
@@ -600,6 +686,7 @@ func DefaultConfig() AppConfig {
 		Rules:                  []AppRule{},
 		Series:                 []Series{},
 		Clash:                  DefaultClashConfig(),
+		OpenVPN:                DefaultOpenVPNConfig(),
 	}
 }
 
@@ -652,6 +739,8 @@ func (s *Store) load() error {
 		cfg.Proxies = []ResidentialProxy{}
 	}
 	NormalizeAppTransit(&cfg)
+	NormalizeGlobalResidential(&cfg)
+	NormalizeOpenVPNConfig(&cfg.OpenVPN)
 	if cfg.Rules == nil {
 		cfg.Rules = []AppRule{}
 	}
@@ -1177,6 +1266,8 @@ func (s *Store) Update(fn func(cfg *AppConfig) error) (AppConfig, error) {
 		used[s.cfg.Proxies[i].LocalPort] = true
 		s.cfg.NextLocalPort++
 	}
+	NormalizeGlobalResidential(&s.cfg)
+	NormalizeOpenVPNConfig(&s.cfg.OpenVPN)
 	if err := s.saveLocked(); err != nil {
 		return AppConfig{}, err
 	}
@@ -1879,7 +1970,12 @@ func MatchDomain(host string, groups []DomainRuleGroup) (bool, DomainRuleGroup) 
 	return false, DomainRuleGroup{}
 }
 
-// HasActiveRouting reports whether at least one enabled app rule or Series domain rule exists.
+// HasActiveRouting reports whether residential routing has an active target (either Global Residential Mode
+// with at least one residential proxy, or at least one enabled app rule / Series domain rule in template mode).
 func HasActiveRouting(cfg AppConfig) bool {
+	if EffectiveResidentialMode(cfg) == ResidentialModeGlobal {
+		_, _, _, ok := ResolveGlobalResidentialSelection(cfg)
+		return ok
+	}
 	return len(EffectiveAppRules(cfg)) > 0 || len(EffectiveDomainRules(cfg)) > 0
 }

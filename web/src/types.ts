@@ -1,4 +1,5 @@
 export type TransitMode = "auto" | "clash" | "direct" | "custom";
+export type ResidentialMode = "series" | "global";
 export type DirectDNSMode = "auto" | "doh" | "system";
 export type EngineCore = "traffic-box" | "sing-box";
 
@@ -182,7 +183,7 @@ export interface SeriesUsageView {
 export interface ActiveConnectionItem {
   id: string;
   category: "residential" | "proxy" | "direct" | string;
-  match_type: "domain" | "app" | "tun" | "proxy" | "direct" | string;
+  match_type: "global" | "domain" | "app" | "tun" | "proxy" | "direct" | string;
   network: "tcp" | "udp" | string;
   inbound: string;
   source_app: string;
@@ -238,7 +239,7 @@ export interface RecentEvent {
   seq?: number;
   category?: "residential" | "proxy" | "direct" | string;
   time: string;
-  match_type: "domain" | "app" | "tun" | "proxy" | "direct" | string;
+  match_type: "global" | "domain" | "app" | "tun" | "proxy" | "direct" | string;
   series_id?: string;
   series_name: string;
   source_app?: string;
@@ -311,6 +312,63 @@ export interface UpdateStatus {
   error?: string;
 }
 
+export type VPNRoutePolicy = "split" | "full";
+
+export interface OpenVPNProfile {
+  id: string;
+  name: string;
+  server: string;
+  port: number;
+  proto: "udp" | "tcp" | string;
+  needs_user_pass?: boolean;
+  needs_key_pass?: boolean;
+  username?: string;
+  password?: string;
+  key_passphrase?: string;
+  route_policy?: VPNRoutePolicy | string;
+  extra_domains?: string[];
+  extra_cidrs?: string[];
+  updated_at?: string;
+}
+
+export interface OpenVPNConfig {
+  enabled: boolean;
+  active_profile_id?: string;
+  profiles: OpenVPNProfile[];
+}
+
+export interface OpenVPNRuntimeStatus {
+  available: boolean;
+  version?: string;
+  enabled: boolean;
+  state: "disconnected" | "connecting" | "connected" | "reconnecting" | "auth_failed" | "error" | string;
+  active_profile_id?: string;
+  active_profile_name?: string;
+  interface?: string;
+  virtual_ip?: string;
+  gateway_ip?: string;
+  server_addr?: string;
+  connected_since_unix?: number;
+  connected_at?: string;
+  up_bytes: number;
+  down_bytes: number;
+  pushed_routes?: string[];
+  effective_routes?: string[];
+  dns_servers?: string[];
+  dns_domains?: string[];
+  ignored_redirect_gateway?: boolean;
+  last_error?: string;
+}
+
+export interface DiscoveredLocalOVPN {
+  name: string;
+  path: string;
+  source: string;
+  server?: string;
+  port?: number;
+  proto?: string;
+}
+
 export interface VPNTunnelInfo {
   interface: string;
   owner_name?: string;
@@ -323,7 +381,7 @@ export interface VPNTunnelInfo {
 export interface HealthWarning {
   id: string;
   level: "error" | "warning" | string;
-  scope: "engine" | "system_proxy" | "residential" | "clash" | "tun" | string;
+  scope: "engine" | "system_proxy" | "residential" | "clash" | "tun" | "openvpn" | string;
   proxy_id?: string;
   message: string;
   action?:
@@ -335,6 +393,7 @@ export interface HealthWarning {
     | "optimize_clash"
     | "test_proxy"
     | "open_clash"
+    | "open_openvpn"
     | "retry_tun"
     | "reload"
     | string;
@@ -366,10 +425,15 @@ export interface StatusResponse {
   clash_sub_rule_count?: number;
   clash_total_rule_count?: number;
   effective_direct_dns?: string;
+  openvpn_status?: OpenVPNRuntimeStatus;
   last_error: string;
   health_warnings?: HealthWarning[];
   config: {
     enabled: boolean;
+    residential_mode?: ResidentialMode;
+    global_residential_proxy_id?: string;
+    global_backup_proxy_id?: string;
+    global_fail_mode?: SeriesFailMode;
     auto_start?: boolean;
     tun_enabled: boolean;
     listen_addr: string;
@@ -386,6 +450,7 @@ export interface StatusResponse {
     proxies: ResidentialProxy[];
     series: Series[];
     clash: ClashConfig;
+    openvpn?: OpenVPNConfig;
     update?: {
       repo?: string;
       github_token?: string;

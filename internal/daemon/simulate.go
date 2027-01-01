@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"xy-home-ip/internal/model"
-	"xy-home-ip/internal/netenv"
 	"xy-home-ip/internal/procmap"
 	"xy-home-ip/internal/singbox"
 )
@@ -140,7 +139,8 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 
 	cfg := s.store.Snapshot()
 	model.NormalizeClashConfig(&cfg.Clash)
-	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
+	model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+	env := s.detectEnvWithManagedOpenVPN()
 	physNIC := env.PhysicalInterface
 	if physNIC == "" {
 		physNIC = defaultPhysNICFallback()
@@ -209,16 +209,23 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		return out
 	}
 
-	// --- Priority 0a: Corporate VPN Split-DNS & Routes ---
+	// --- Priority 0a: Managed OpenVPN & Corporate VPN Split-DNS / Routes / Public /32 Whitelists ---
+	var hasPublicVPNRoutes bool
 	for _, vt := range env.VPNTunnels {
 		if vt.Interface == "" {
 			continue
 		}
+		isManaged := strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网")
+		stageLabel := "企业 VPN 内网保护 (Priority 0)"
 		vpnExit := "企业 VPN 隧道 (" + vt.Interface + ")"
+		if isManaged {
+			stageLabel = "内网专网路由保护 (Priority 0)"
+			vpnExit = strings.TrimSpace(vt.OwnerName) + " (" + vt.Interface + ")"
+		}
 		if targetIP == nil && len(vt.DNSDomains) > 0 && model.MatchDomainSuffixList(host, vt.DNSDomains) {
 			vpnDNS := directDNS
 			if len(vt.DNSServers) > 0 {
-				vpnDNS = fmt.Sprintf("VPN 内网 DNS (%s 经 %s)", vt.DNSServers[0], vt.Interface)
+				vpnDNS = fmt.Sprintf("专网内网 DNS (%s 经 %s)", vt.DNSServers[0], vt.Interface)
 			}
 			writeJSON(w, http.StatusOK, RouteSimulateResponse{
 				OK:           true,
@@ -227,31 +234,103 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 				ParsedPort:   port,
 				AppLabel:     appLabel,
 				Category:     "vpn",
-				MatchedStage: "企业 VPN 内网保护 (Priority 0)",
-				MatchedRule:  "VPN Split-DNS 域名匹配",
+				MatchedStage: stageLabel,
+				MatchedRule:  "Split-DNS 专网域名匹配",
 				DNSPath:      vpnDNS,
 				ExitHop:      vpnExit,
 				Chain:        buildChain(appLabel, vpnDNS, vpnExit, fmt.Sprintf("%s:%d", host, port)),
 			})
 			return
 		}
-		if targetIP != nil {
-			for _, cidr := range vt.Routes {
-				if _, ipNet, cErr := net.ParseCIDR(cidr); cErr == nil && ipNet.Contains(targetIP) {
-					writeJSON(w, http.StatusOK, RouteSimulateResponse{
-						OK:           true,
-						TargetInput:  req.Target,
-						ParsedHost:   host,
-						ParsedPort:   port,
-						AppLabel:     appLabel,
-						Category:     "vpn",
-						MatchedStage: "企业 VPN 内网保护 (Priority 0)",
-						MatchedRule:  "VPN 路由网段 " + cidr,
-						DNSPath:      "无需 DNS 解析 (IP 直访)",
-						ExitHop:      vpnExit,
-						Chain:        buildChain(appLabel, vpnExit, fmt.Sprintf("%s:%d", host, port)),
-					})
-					return
+		for _, cidr := range vt.Routes {
+			_, ipNet, cErr := net.ParseCIDR(cidr)
+			if cErr != nil || ipNet == nil {
+				continue
+			}
+			if targetIP != nil && ipNet.Contains(targetIP) {
+				writeJSON(w, http.StatusOK, RouteSimulateResponse{
+					OK:           true,
+					TargetInput:  req.Target,
+					ParsedHost:   host,
+					ParsedPort:   port,
+					AppLabel:     appLabel,
+					Category:     "vpn",
+					MatchedStage: stageLabel,
+					MatchedRule:  "专网路由网段 " + cidr,
+					DNSPath:      "无需 DNS 解析 (IP 直访)",
+					ExitHop:      vpnExit,
+					Chain:        buildChain(appLabel, vpnExit, fmt.Sprintf("%s:%d", host, port)),
+				})
+				return
+			}
+			if ip4 := ipNet.IP.To4(); ip4 != nil {
+				ones, bits := ipNet.Mask.Size()
+				if bits == 32 && ones >= 8 && !ip4.IsPrivate() && !ip4.IsLoopback() && !ip4.IsLinkLocalUnicast() && !(ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127) {
+					hasPublicVPNRoutes = true
+				}
+			}
+		}
+	}
+
+	if targetIP == nil && hasPublicVPNRoutes {
+		var preResolved []net.IP
+		var preResolvedStr []string
+		pCtx, pCancel := context.WithTimeout(r.Context(), 1100*time.Millisecond)
+		if addrs, pErr := net.DefaultResolver.LookupIPAddr(pCtx, host); pErr == nil {
+			for _, a := range addrs {
+				if v4 := a.IP.To4(); v4 != nil && !(v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) {
+					preResolved = append(preResolved, v4)
+					preResolvedStr = append(preResolvedStr, v4.String())
+				}
+			}
+		}
+		pCancel()
+		if len(preResolved) == 0 {
+			dCtx, dCancel := context.WithTimeout(r.Context(), 1100*time.Millisecond)
+			directRes := &net.Resolver{
+				PreferGo: true,
+				Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					dl := net.Dialer{Timeout: 900 * time.Millisecond}
+					return dl.DialContext(ctx, "udp4", "223.5.5.5:53")
+				},
+			}
+			if dAddrs, dErr := directRes.LookupIPAddr(dCtx, host); dErr == nil {
+				for _, a := range dAddrs {
+					if v4 := a.IP.To4(); v4 != nil && !(v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) {
+						preResolved = append(preResolved, v4)
+						preResolvedStr = append(preResolvedStr, v4.String())
+					}
+				}
+			}
+			dCancel()
+		}
+		for _, rIP := range preResolved {
+			for _, vt := range env.VPNTunnels {
+				for _, cidr := range vt.Routes {
+					if _, ipNet, cErr := net.ParseCIDR(cidr); cErr == nil && ipNet != nil && ipNet.Contains(rIP) {
+						isManaged := strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网")
+						stageLabel := "企业 VPN 内网保护 (Priority 0)"
+						vpnExit := "企业 VPN 隧道 (" + vt.Interface + ")"
+						if isManaged {
+							stageLabel = "内网专网路由保护 (Priority 0)"
+							vpnExit = strings.TrimSpace(vt.OwnerName) + " (" + vt.Interface + ")"
+						}
+						writeJSON(w, http.StatusOK, RouteSimulateResponse{
+							OK:           true,
+							TargetInput:  req.Target,
+							ParsedHost:   host,
+							ParsedPort:   port,
+							AppLabel:     appLabel,
+							Category:     "vpn",
+							MatchedStage: stageLabel,
+							MatchedRule:  "域名解析命中专网下发路由 " + cidr,
+							DNSPath:      directDNS,
+							ExitHop:      vpnExit,
+							ResolvedIPs:  preResolvedStr,
+							Chain:        buildChain(appLabel, directDNS, vpnExit, fmt.Sprintf("%s:%d", host, port)),
+						})
+						return
+					}
 				}
 			}
 		}
@@ -421,8 +500,18 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// --- Priority 1: Residential Templates (when master residential switch cfg.Enabled is ON) ---
+	// --- Priority 1: Residential Routing (Global Mode or Templates, when master residential switch cfg.Enabled is ON) ---
 	if cfg.Enabled {
+		if model.EffectiveResidentialMode(cfg) == model.ResidentialModeGlobal {
+			priID, bakID, failMode, _ := model.ResolveGlobalResidentialSelection(cfg)
+			writeJSON(w, http.StatusOK, buildResidentialDecision(
+				"全局家宽锁定 (Priority 1)",
+				"全机流量统一走指定家宽出口",
+				priID, bakID, failMode,
+			))
+			return
+		}
+
 		effApps := model.EffectiveAppRules(cfg)
 		domGroups := model.EffectiveDomainRules(cfg)
 		cnDomains := model.EffectiveCNDomains(cfg.Clash)

@@ -27,7 +27,7 @@ import (
 	"xy-home-ip/internal/singbox"
 )
 
-var setupVersion = "1.0.6"
+var setupVersion = "1.0.7"
 
 //go:embed payload/*
 var embeddedPayloadFS embed.FS
@@ -133,7 +133,7 @@ func stopRunningProcesses(installDir string) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	for _, img := range []string{"XyHomeIP.exe", "xyhomeipd.exe", "sing-box.exe", "traffic-box.exe"} {
+	for _, img := range []string{"XyHomeIP.exe", "xyhomeipd.exe", "sing-box.exe", "traffic-box.exe", "xyhomeip-openvpn.exe"} {
 		cmd := exec.Command("taskkill.exe", "/IM", img, "/F")
 		netenv.HideSubprocessWindow(cmd)
 		_ = cmd.Run()
@@ -141,7 +141,7 @@ func stopRunningProcesses(installDir string) {
 	if installDir != "" {
 		sbTarget := filepath.Join(installDir, "sing-box.exe")
 		singbox.ReapOrphanedSingBox(sbTarget, 0)
-		for _, kName := range []string{"sing-box.exe", "traffic-box.exe"} {
+		for _, kName := range []string{"sing-box.exe", "traffic-box.exe", "xyhomeip-openvpn.exe"} {
 			kTarget := filepath.Join(installDir, kName)
 			if _, sErr := os.Stat(kTarget); sErr == nil {
 				unlockDeadline := time.Now().Add(1200 * time.Millisecond)

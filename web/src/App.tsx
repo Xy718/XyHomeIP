@@ -22,6 +22,7 @@ import {
   Loader2,
   Monitor,
   Moon,
+  Network,
   Pencil,
   Plus,
   RefreshCw,
@@ -33,6 +34,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   X,
   Zap,
 } from "lucide-react";
@@ -79,6 +81,7 @@ import {
   mergeMonotonicUpdateStatus,
   startSerialPollLoop,
 } from "@/polling";
+import { OpenVPNView } from "@/OpenVPNView";
 import type {
   ActiveConnectionItem,
   ClashCustomRule,
@@ -94,6 +97,7 @@ import type {
   HealthWarning,
   InstalledApp,
   MonitorResponse,
+  ResidentialMode,
   ResidentialProxy,
   RouteSimulateResponse,
   Series,
@@ -127,12 +131,12 @@ declare global {
   }
 }
 
-type NavSection = "clash" | "rules" | "series" | "nodes" | "monitor" | "settings";
+type NavSection = "clash" | "rules" | "series" | "nodes" | "openvpn" | "monitor" | "settings";
 type ThemeMode = "light" | "dark" | "system";
 type MergedRuleFilter = "all" | "custom" | "DIRECT" | "PROXY" | "REJECT";
 type RuleEditorTab = "visual" | "yaml" | "cn";
 type MonitorCategory = "all" | "residential" | "proxy" | "direct";
-type MonitorFilter = "all" | "domain" | "app" | "tun";
+type MonitorFilter = "all" | "global" | "domain" | "app" | "tun";
 type MonitorTab = "live" | "history";
 type LiveSortBy = "speed" | "traffic" | "recent";
 type ChartScope = "all" | "residential" | "proxy" | "direct";
@@ -1447,7 +1451,52 @@ export default function App() {
   const parsedCNDomainsDraft = useMemo(() => parseCNDomainsPreview(cnDomainsDraft), [cnDomainsDraft]);
   const enabledSeriesList = useMemo(() => seriesList.filter((s) => s.enabled), [seriesList]);
   const enabledSeriesCount = enabledSeriesList.length;
-  const activeMonitorSeriesList = status?.config.enabled ? enabledSeriesList : [];
+
+  const residentialMode: ResidentialMode =
+    status?.config.residential_mode === "global" ? "global" : "series";
+  const globalResPrimaryId = status?.config.global_residential_proxy_id || proxies[0]?.id || "";
+  const globalResBackupId = status?.config.global_backup_proxy_id || "";
+  const globalResFailMode: SeriesFailMode =
+    status?.config.global_fail_mode === "fallback_proxy" ? "fallback_proxy" : "strict";
+
+  const activeGlobalResProxy = useMemo(
+    () => proxies.find((p) => p.id === globalResPrimaryId) || proxies[0] || null,
+    [proxies, globalResPrimaryId]
+  );
+  const backupGlobalResProxy = useMemo(
+    () =>
+      globalResBackupId && globalResBackupId !== activeGlobalResProxy?.id
+        ? proxies.find((p) => p.id === globalResBackupId) || null
+        : null,
+    [proxies, globalResBackupId, activeGlobalResProxy]
+  );
+
+  const activeMonitorSeriesList = useMemo(() => {
+    if (!status?.config.enabled) return [];
+    if (residentialMode === "global") {
+      if (!activeGlobalResProxy) return [];
+      return [
+        {
+          id: "__global__",
+          name: "全局家宽",
+          proxy_id: activeGlobalResProxy.id,
+          backup_proxy_id: backupGlobalResProxy?.id,
+          fail_mode: globalResFailMode,
+          enabled: true,
+          apps: [],
+          domains: [],
+        },
+      ];
+    }
+    return enabledSeriesList;
+  }, [
+    status?.config.enabled,
+    residentialMode,
+    activeGlobalResProxy,
+    backupGlobalResProxy,
+    globalResFailMode,
+    enabledSeriesList,
+  ]);
 
   const clashMode: ClashMode = clash?.mode || "rule";
   const clashSelectedId = clash?.selected_node_id || "__auto__";
@@ -2099,11 +2148,85 @@ export default function App() {
   };
 
   const handleToggleMaster = async (enabled: boolean) => {
+    if (enabled && residentialMode === "global" && proxies.length === 0) {
+      setActiveNav("nodes");
+      setNodeDialogOpen(true);
+      showMsg("请先添加至少一个家宽节点", "warning");
+      return;
+    }
     try {
       await api("/api/toggle", "POST", { enabled });
       await refreshStatus();
     } catch (e) {
       showMsg(e instanceof Error ? e.message : "切换失败", "destructive");
+    }
+  };
+
+  const [savingGlobalRes, setSavingGlobalRes] = useState(false);
+  const ovpnImportTriggerRef = useRef<(() => void) | null>(null);
+  const [togglingOvpnHeader, setTogglingOvpnHeader] = useState(false);
+
+  const ovpnConfig = status?.config.openvpn;
+  const ovpnProfiles = ovpnConfig?.profiles || [];
+  const ovpnStatus = status?.openvpn_status;
+
+  const handleToggleOpenVPNMaster = async (wantEnabled: boolean) => {
+    if (togglingOvpnHeader) return;
+    if (wantEnabled && ovpnProfiles.length === 0) {
+      setActiveNav("openvpn");
+      ovpnImportTriggerRef.current?.();
+      showMsg("请先导入 .ovpn 专网配置文件", "warning");
+      return;
+    }
+    if (wantEnabled && !status?.privileged) {
+      requestPrivilegeChange(true);
+      return;
+    }
+    setTogglingOvpnHeader(true);
+    try {
+      await api("/api/openvpn", "POST", { enabled: wantEnabled });
+      await refreshStatus();
+    } catch (e) {
+      showMsg(e instanceof Error ? e.message : "切换内网专网失败", "destructive");
+    } finally {
+      setTogglingOvpnHeader(false);
+    }
+  };
+
+  const handleChangeResidentialMode = async (nextMode: ResidentialMode) => {
+    if (nextMode === residentialMode || savingGlobalRes) return;
+    if (nextMode === "global" && proxies.length === 0) {
+      setActiveNav("nodes");
+      setNodeDialogOpen(true);
+      showMsg("请先添加至少一个家宽节点后再开启全局家宽", "warning");
+      return;
+    }
+    setSavingGlobalRes(true);
+    try {
+      await api("/api/toggle", "POST", { residential_mode: nextMode });
+      await Promise.all([refreshStatus(), refreshMonitor()]);
+      showMsg(nextMode === "global" ? "已切换为全局家宽模式" : "已切换为按模板分流模式", "success");
+    } catch (e) {
+      showMsg(e instanceof Error ? e.message : "切换家宽模式失败", "destructive");
+    } finally {
+      setSavingGlobalRes(false);
+    }
+  };
+
+  const handleUpdateGlobalResidential = async (patch: {
+    global_residential_proxy_id?: string;
+    global_backup_proxy_id?: string;
+    global_fail_mode?: SeriesFailMode;
+  }) => {
+    if (savingGlobalRes) return;
+    setSavingGlobalRes(true);
+    try {
+      await api("/api/toggle", "POST", patch);
+      await Promise.all([refreshStatus(), refreshMonitor()]);
+    } catch (e) {
+      showMsg(e instanceof Error ? e.message : "更新全局家宽设置失败", "destructive");
+    } finally {
+      setSavingGlobalRes(false);
     }
   };
 
@@ -3421,6 +3544,8 @@ export default function App() {
         return w.proxy_id && testingProxyId === w.proxy_id ? "测速中..." : "重新检测";
       case "open_clash":
         return activeNav === "clash" ? null : "切换节点";
+      case "open_openvpn":
+        return activeNav === "openvpn" ? null : "查看专网";
       case "retry_tun":
         return togglingTun ? "开启中..." : "重试开启";
       case "reload":
@@ -3461,6 +3586,9 @@ export default function App() {
         break;
       case "open_clash":
         setActiveNav("clash");
+        break;
+      case "open_openvpn":
+        setActiveNav("openvpn");
         break;
       case "retry_tun":
         void handleToggleTun(true);
@@ -3603,12 +3731,25 @@ export default function App() {
             }`}
           >
             <span className="flex items-center gap-2.5">
-              <Layers className="h-4 w-4" />
-              家宽模板
+              {residentialMode === "global" ? (
+                <Globe className="h-4 w-4" />
+              ) : (
+                <Layers className="h-4 w-4" />
+              )}
+              家宽分流
             </span>
-            <Badge variant={activeNav === "series" ? "secondary" : "outline"} className="px-1.5 py-0 text-[10px]">
-              {seriesList.length}
-            </Badge>
+            {residentialMode === "global" ? (
+              <Badge
+                variant={status?.config.enabled ? "success" : "secondary"}
+                className="px-1.5 py-0 text-[10px]"
+              >
+                全局
+              </Badge>
+            ) : (
+              <Badge variant={activeNav === "series" ? "secondary" : "outline"} className="px-1.5 py-0 text-[10px]">
+                {seriesList.length}
+              </Badge>
+            )}
           </button>
 
           <button
@@ -3627,6 +3768,43 @@ export default function App() {
             <Badge variant={activeNav === "nodes" ? "secondary" : "outline"} className="px-1.5 py-0 text-[10px]">
               {proxies.length}
             </Badge>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveNav("openvpn")}
+            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-colors cursor-pointer ${
+              activeNav === "openvpn"
+                ? "bg-background text-foreground shadow-sm ring-1 ring-border"
+                : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Network className="h-4 w-4" />
+              内网专网
+            </span>
+            {ovpnConfig?.enabled && ovpnProfiles.length > 0 ? (
+              <Badge
+                variant={
+                  ovpnStatus?.state === "connected"
+                    ? "success"
+                    : ovpnStatus?.state === "auth_failed" || ovpnStatus?.state === "error"
+                      ? "destructive"
+                      : "warning"
+                }
+                className="px-1.5 py-0 text-[10px]"
+              >
+                {ovpnStatus?.state === "connected"
+                  ? "在线"
+                  : ovpnStatus?.state === "auth_failed" || ovpnStatus?.state === "error"
+                    ? "异常"
+                    : "连接中"}
+              </Badge>
+            ) : (
+              <Badge variant={activeNav === "openvpn" ? "secondary" : "outline"} className="px-1.5 py-0 text-[10px]">
+                {ovpnProfiles.length}
+              </Badge>
+            )}
           </button>
 
           <button
@@ -3778,17 +3956,25 @@ export default function App() {
                   );
                 })()}
 
-                {/* Outbound 2: Residential Series */}
+                {/* Outbound 2: Residential Routing (Template Mode or Global Mode) */}
                 {(() => {
                   const resEnabled = Boolean(status?.config.enabled);
+                  const resHasActiveTarget =
+                    residentialMode === "global"
+                      ? Boolean(activeGlobalResProxy)
+                      : enabledSeriesCount > 0;
+                  const resNormalSubtitle =
+                    residentialMode === "global"
+                      ? activeGlobalResProxy
+                        ? `全局 / ${activeGlobalResProxy.name}`
+                        : "全局模式"
+                      : `${enabledSeriesCount} 个模板生效`;
                   const resHoverTitle = !resEnabled
                     ? undefined
                     : hasEngineError
                       ? "代理内核未运行"
                       : hasResError
-                        ? resWarnings.length > 1
-                          ? `家宽节点连接异常（${resWarnings.length} 个节点）`
-                          : "家宽节点连接异常"
+                        ? "家宽节点连接异常"
                         : hasSysProxyIssue
                           ? "本机流量尚未接管"
                           : undefined;
@@ -3812,7 +3998,7 @@ export default function App() {
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className={`h-2 w-2 rounded-full shrink-0 ${
-                              !(resEnabled && enabledSeriesCount > 0)
+                              !(resEnabled && resHasActiveTarget)
                                 ? "bg-zinc-400/50"
                                 : hasEngineError || hasResError
                                   ? "bg-rose-500"
@@ -3835,8 +4021,12 @@ export default function App() {
                         onClick={
                           resEnabled && hasResError && activeNav !== "nodes"
                             ? () => setActiveNav("nodes")
-                            : undefined
+                            : activeNav !== "series"
+                              ? () => setActiveNav("series")
+                              : undefined
                         }
+                        data-tip={!resHoverTitle && resEnabled ? resNormalSubtitle : undefined}
+                        data-tip-overflow={!resHoverTitle && resEnabled ? "true" : undefined}
                         className={`pl-4 text-[10.5px] truncate ${
                           resEnabled && (hasEngineError || hasResError)
                             ? `text-rose-600 dark:text-rose-400${
@@ -3846,7 +4036,9 @@ export default function App() {
                               }`
                             : resEnabled && hasSysProxyIssue
                               ? "text-amber-600 dark:text-amber-400"
-                              : "text-muted-foreground"
+                              : `text-muted-foreground${
+                                  activeNav !== "series" ? " cursor-pointer hover:text-foreground" : ""
+                                }`
                         }`}
                       >
                         {resEnabled
@@ -3856,7 +4048,7 @@ export default function App() {
                               ? "节点连接异常"
                               : hasSysProxyIssue
                                 ? "流量未接管"
-                                : `${enabledSeriesCount} 个模板生效`
+                                : resNormalSubtitle
                           : "已关闭"}
                       </div>
                     </div>
@@ -3873,7 +4065,7 @@ export default function App() {
                 {/* Inbound 1: OS System Proxy */}
                 {(() => {
                   const sysProxyWant = clash?.set_system_proxy ?? true;
-                  const sysProxyActive = Boolean(status?.system_proxy_managed);
+                  const sysProxyActive = Boolean(sysProxyWant && status?.system_proxy_managed);
                   const sysPort = status?.system_proxy_port || status?.config.dispatcher_port || 22900;
                   const sysHoverDesc = hasSysProxyIssue
                     ? sysProxyWarnings.map((w) => w.message).join("\n")
@@ -3914,8 +4106,8 @@ export default function App() {
                             ? `127.0.0.1:${sysPort}`
                             : !isWindows && !status?.privileged
                               ? "需系统授权"
-                              : !(clash?.enabled && clashNodes.length > 0)
-                                ? "待开启常规代理"
+                              : !((clash?.enabled && clashNodes.length > 0) || (status?.config.enabled && residentialMode === "global" && proxies.length > 0))
+                                ? "待开启代理"
                                 : "未生效"}
                       </div>
                     </div>
@@ -4130,8 +4322,24 @@ export default function App() {
                 )}
               </>
             )}
+
             {activeNav === "series" && (
-              <h1 className="text-sm font-semibold tracking-tight">家宽模板</h1>
+              <>
+                <h1 className="text-sm font-semibold tracking-tight">
+                  {residentialMode === "global" ? "全局家宽" : "家宽模板"}
+                </h1>
+                {residentialMode === "global" && (
+                  status?.config.enabled ? (
+                    <Badge variant="success" className="px-1.5 py-0 text-[10.5px]">
+                      全机接管生效中
+                    </Badge>
+                  ) : (
+                    <Badge variant="outline" className="px-1.5 py-0 text-[10.5px] text-muted-foreground">
+                      总开关已关闭
+                    </Badge>
+                  )
+                )}
+              </>
             )}
             {activeNav === "nodes" && (
               <>
@@ -4194,6 +4402,21 @@ export default function App() {
                           ? `前置: ${activeClashDisplay}`
                           : "前置: 直连"}
                     </span>
+                  </Badge>
+                )}
+              </>
+            )}
+            {activeNav === "openvpn" && (
+              <>
+                <h1 className="text-sm font-semibold tracking-tight">内网专网</h1>
+                {ovpnStatus?.version && (
+                  <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px] font-normal text-muted-foreground">
+                    OpenVPN {ovpnStatus.version}
+                  </Badge>
+                )}
+                {ovpnConfig?.enabled && ovpnStatus?.state === "connected" && ovpnStatus.virtual_ip && (
+                  <Badge variant="success" className="px-1.5 py-0 font-mono text-[10px]">
+                    {ovpnStatus.virtual_ip}
                   </Badge>
                 )}
               </>
@@ -4271,11 +4494,79 @@ export default function App() {
               </>
             )}
 
+            {activeNav === "openvpn" && (
+              <>
+                {ovpnProfiles.length > 0 && (
+                  <div className="flex items-center gap-2 mr-1">
+                    <span className="text-[11px] font-medium text-muted-foreground">专网连接</span>
+                    <Switch
+                      checked={Boolean(ovpnConfig?.enabled)}
+                      disabled={togglingOvpnHeader}
+                      onCheckedChange={(v) => void handleToggleOpenVPNMaster(v)}
+                      aria-label="内网专网总开关"
+                    />
+                  </div>
+                )}
+                <Button
+                  size="sm"
+                  variant={ovpnProfiles.length > 0 ? "outline" : "default"}
+                  onClick={() => ovpnImportTriggerRef.current?.()}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  导入配置
+                </Button>
+              </>
+            )}
+
             {activeNav === "series" && (
-              <Button size="sm" onClick={() => openNewSeriesDialog()}>
-                <Plus className="h-3.5 w-3.5" />
-                新建模板
-              </Button>
+              <>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-muted-foreground select-none">
+                    模式
+                  </span>
+                  <div className="flex items-center rounded-lg bg-muted p-0.5">
+                    {(
+                      [
+                        ["series", "按模板"],
+                        ["global", "全局家宽"],
+                      ] as [ResidentialMode, string][]
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        disabled={savingGlobalRes}
+                        onClick={() => void handleChangeResidentialMode(val)}
+                        className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                          residentialMode === val
+                            ? "bg-background text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {residentialMode === "series" ? (
+                  <Button size="sm" onClick={() => openNewSeriesDialog()}>
+                    <Plus className="h-3.5 w-3.5" />
+                    新建模板
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setActiveNav("nodes");
+                      setNodeDialogOpen(true);
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    添加节点
+                  </Button>
+                )}
+              </>
             )}
             {activeNav === "nodes" && (
               <>
@@ -5107,8 +5398,432 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 2: SERIES */}
+          {/* VIEW 2: SERIES & GLOBAL RESIDENTIAL */}
           {activeNav === "series" && (
+            residentialMode === "global" ? (
+              <div className="space-y-3.5">
+                {proxies.length === 0 ? (
+                  <Card className="border-dashed">
+                    <CardContent className="flex flex-col items-center justify-center py-14 text-center gap-3">
+                      <Globe className="h-9 w-9 text-muted-foreground/45" />
+                      <div className="text-sm font-medium">暂无可用家宽节点</div>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          setActiveNav("nodes");
+                          setNodeDialogOpen(true);
+                        }}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        添加家宽节点
+                      </Button>
+                    </CardContent>
+                  </Card>
+                ) : (
+                  <>
+                    <Card>
+                      <CardContent className="p-4 space-y-3.5">
+                        {/* Live End-to-End Routing Chain & Quick Actions */}
+                        <div className="flex flex-wrap items-center justify-between gap-2.5">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[11px]">
+                            {(() => {
+                              const sysActive = Boolean((clash?.set_system_proxy ?? true) && status?.system_proxy_managed);
+                              if (status?.tun_active && sysActive) {
+                                return (
+                                  <Badge variant="success" className="px-2 py-0.5 text-[10.5px]">
+                                    TUN + 系统代理
+                                  </Badge>
+                                );
+                              }
+                              if (status?.tun_active) {
+                                return (
+                                  <Badge variant="success" className="px-2 py-0.5 text-[10.5px]">
+                                    TUN 网卡接管
+                                  </Badge>
+                                );
+                              }
+                              if (sysActive) {
+                                return (
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">
+                                    <span>系统代理</span>
+                                    <span className="font-mono">:{status?.system_proxy_port}</span>
+                                  </span>
+                                );
+                              }
+                              return (
+                                <Badge variant="warning" className="px-2 py-0.5 text-[10.5px]">
+                                  待开启接管
+                                </Badge>
+                              );
+                            })()}
+
+                            <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground/65" />
+
+                            {(() => {
+                              const p = activeGlobalResProxy;
+                              const tMode = p ? effectiveTransitMode(p) : globalTransitMode;
+                              if (tMode === "direct") {
+                                return (
+                                  <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                                    <span>网卡直连</span>
+                                    <span className="font-mono text-foreground/85">
+                                      {env?.physical_interface || (isWindows ? "Ethernet" : "en0")}
+                                    </span>
+                                  </span>
+                                );
+                              }
+                              if (tMode === "custom") {
+                                return (
+                                  <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                                    <span>独立前置</span>
+                                    <span className="font-medium text-foreground">
+                                      {transitLabel(p?.transit_uri || globalTransitURI) || "已配置"}
+                                    </span>
+                                  </span>
+                                );
+                              }
+                              if (tMode === "auto") {
+                                return (
+                                  <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                                    <span>智能前置</span>
+                                    <span className="font-medium text-foreground">
+                                      {p?.auto_transit_node_name || activeClashDisplay}
+                                    </span>
+                                    {p?.auto_transit_latency_ms ? (
+                                      <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                                        {p.auto_transit_latency_ms}ms
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                );
+                              }
+                              return (
+                                <span className="inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                                  <span>跟随前置</span>
+                                  <span className="font-medium text-foreground">{activeClashDisplay}</span>
+                                </span>
+                              );
+                            })()}
+
+                            <ArrowRight className="h-3 w-3 shrink-0 text-muted-foreground/65" />
+
+                            {activeGlobalResProxy && (
+                              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-500/35 bg-emerald-500/[0.06] px-2 py-0.5 text-[10.5px]">
+                                <span className="font-semibold text-foreground">
+                                  {activeGlobalResProxy.name}
+                                </span>
+                                {activeGlobalResProxy.last_country && (
+                                  <span className="text-muted-foreground">
+                                    {countryCodeToZhName(activeGlobalResProxy.last_country)}
+                                  </span>
+                                )}
+                                {activeGlobalResProxy.last_exit_ip && (
+                                  <span className="font-mono text-emerald-700 dark:text-emerald-400">
+                                    {activeGlobalResProxy.last_exit_ip}
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {!status?.config.enabled && (
+                              <Button size="sm" onClick={() => void handleToggleMaster(true)}>
+                                开启家宽锁定
+                              </Button>
+                            )}
+                            {activeGlobalResProxy && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={testingProxyId === activeGlobalResProxy.id}
+                                onClick={() => void handleTestProxy(activeGlobalResProxy.id)}
+                              >
+                                {testingProxyId === activeGlobalResProxy.id ? (
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                ) : (
+                                  <Gauge className="h-3 w-3" />
+                                )}
+                                {testingProxyId === activeGlobalResProxy.id ? "测速中..." : "检测出口"}
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setActiveNav("nodes")}
+                            >
+                              <Server className="h-3 w-3" />
+                              管理节点
+                            </Button>
+                          </div>
+                        </div>
+
+                        {/* Primary / Backup / Fail-Policy Controls */}
+                        <div className="grid grid-cols-1 gap-3 border-t pt-3 md:grid-cols-3">
+                          <div className="space-y-1.5">
+                            <Label className="text-[11px] font-medium text-muted-foreground">
+                              主用出口
+                            </Label>
+                            <Select
+                              value={activeGlobalResProxy?.id || ""}
+                              disabled={savingGlobalRes}
+                              onValueChange={(v) =>
+                                void handleUpdateGlobalResidential({ global_residential_proxy_id: v })
+                              }
+                            >
+                              <SelectTrigger className="h-8 text-xs">
+                                <SelectValue placeholder="选择主用家宽节点" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {proxies.map((p) => {
+                                  const flag = countryCodeToFlag(p.last_country);
+                                  return (
+                                    <SelectItem key={p.id} value={p.id}>
+                                      <span className="inline-flex items-center gap-1.5">
+                                        {flag ? <span>{flag}</span> : null}
+                                        <span className="font-medium">{p.name}</span>
+                                        {p.last_exit_ip ? (
+                                          <span className="font-mono text-[10.5px] text-muted-foreground">
+                                            {p.last_exit_ip}
+                                          </span>
+                                        ) : null}
+                                      </span>
+                                    </SelectItem>
+                                  );
+                                })}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-[11px] font-medium text-muted-foreground">
+                              备用容灾
+                            </Label>
+                            <Select
+                              value={backupGlobalResProxy ? backupGlobalResProxy.id : "__none__"}
+                              disabled={savingGlobalRes || proxies.length < 2}
+                              onValueChange={(v) =>
+                                void handleUpdateGlobalResidential({ global_backup_proxy_id: v })
+                              }
+                            >
+                              <SelectTrigger className="h-8 text-xs">
+                                <SelectValue placeholder="不启用备用节点" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="__none__">不启用备用节点</SelectItem>
+                                {proxies
+                                  .filter((p) => p.id !== activeGlobalResProxy?.id)
+                                  .map((p) => {
+                                    const flag = countryCodeToFlag(p.last_country);
+                                    return (
+                                      <SelectItem key={p.id} value={p.id}>
+                                        <span className="inline-flex items-center gap-1.5">
+                                          {flag ? <span>{flag}</span> : null}
+                                          <span className="font-medium">{p.name}</span>
+                                          {p.last_exit_ip ? (
+                                            <span className="font-mono text-[10.5px] text-muted-foreground">
+                                              {p.last_exit_ip}
+                                            </span>
+                                          ) : null}
+                                        </span>
+                                      </SelectItem>
+                                    );
+                                  })}
+                              </SelectContent>
+                            </Select>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <Label className="text-[11px] font-medium text-muted-foreground">
+                              故障策略
+                            </Label>
+                            <div className="grid h-8 grid-cols-2 rounded-lg bg-muted p-0.5">
+                              <button
+                                type="button"
+                                disabled={savingGlobalRes}
+                                data-tip="主备家宽均不可达时直接阻断连接，防止泄漏本机真实 IP"
+                                onClick={() =>
+                                  globalResFailMode !== "strict" &&
+                                  void handleUpdateGlobalResidential({ global_fail_mode: "strict" })
+                                }
+                                className={`rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
+                                  globalResFailMode === "strict"
+                                    ? "bg-background text-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                防泄漏熔断
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingGlobalRes}
+                                data-tip="主备家宽均不可达且常规代理已开启时，自动回退常规代理"
+                                onClick={() =>
+                                  globalResFailMode !== "fallback_proxy" &&
+                                  void handleUpdateGlobalResidential({ global_fail_mode: "fallback_proxy" })
+                                }
+                                className={`rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
+                                  globalResFailMode === "fallback_proxy"
+                                    ? "bg-background text-foreground shadow-sm"
+                                    : "text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                故障回退常规
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </CardContent>
+                    </Card>
+
+                    {/* Quick One-Click Exit Selection Grid */}
+                    <div className="grid grid-cols-1 min-[1180px]:grid-cols-2 items-start gap-2.5">
+                      {proxies.map((p) => {
+                        const isPrimary = p.id === activeGlobalResProxy?.id;
+                        const isBackup = p.id === backupGlobalResProxy?.id;
+                        const isTesting = testingProxyId === p.id;
+                        const countryFlag = countryCodeToFlag(p.last_country);
+                        const countryZh = countryCodeToZhName(p.last_country);
+                        const coloCity = coloCodeToZhCity((p.last_colo || "").trim().toUpperCase());
+                        const purityLabel =
+                          p.last_purity_grade === "clean"
+                            ? p.last_ip_type === "cellular"
+                              ? "原生蜂窝"
+                              : "原生家宽"
+                            : p.last_purity_grade === "risk"
+                              ? "机房风险"
+                              : p.last_purity_grade === "normal"
+                                ? "常规商宽"
+                                : "";
+
+                        return (
+                          <div
+                            key={p.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => {
+                              if (!isPrimary) {
+                                void handleUpdateGlobalResidential({ global_residential_proxy_id: p.id });
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if ((e.key === "Enter" || e.key === " ") && !isPrimary) {
+                                e.preventDefault();
+                                void handleUpdateGlobalResidential({ global_residential_proxy_id: p.id });
+                              }
+                            }}
+                            className={`flex items-center justify-between gap-2.5 rounded-xl border p-3 transition-colors cursor-pointer ${
+                              isPrimary
+                                ? "border-emerald-500/50 bg-emerald-500/[0.05] shadow-sm"
+                                : "bg-card hover:border-foreground/20 hover:bg-muted/30"
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+                                {countryFlag ? (
+                                  <span className="text-lg leading-none select-none">{countryFlag}</span>
+                                ) : (
+                                  <span className="font-mono text-[11px] font-bold text-muted-foreground">
+                                    {p.last_country || "--"}
+                                  </span>
+                                )}
+                              </div>
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="truncate text-xs font-semibold">{p.name}</span>
+                                  <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                                    {(p.protocol || "socks5").toUpperCase()}
+                                  </Badge>
+                                  {isPrimary && (
+                                    <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                                      当前主用
+                                    </Badge>
+                                  )}
+                                  {isBackup && (
+                                    <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                                      备用容灾
+                                    </Badge>
+                                  )}
+                                  {purityLabel && (
+                                    <Badge
+                                      variant={
+                                        p.last_purity_grade === "clean"
+                                          ? "success"
+                                          : p.last_purity_grade === "risk"
+                                            ? "destructive"
+                                            : "outline"
+                                      }
+                                      className="px-1.5 py-0 text-[10px]"
+                                    >
+                                      {purityLabel}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                                  {countryZh && (
+                                    <span>{coloCity && coloCity !== countryZh ? `${countryZh} / ${coloCity}` : countryZh}</span>
+                                  )}
+                                  {p.last_exit_ip ? (
+                                    <span className="font-mono text-foreground/85">{p.last_exit_ip}</span>
+                                  ) : (
+                                    <span className="font-mono">{p.server}:{p.port}</span>
+                                  )}
+                                  <span className="font-mono text-[10.5px] text-muted-foreground/80">
+                                    本地 :{p.local_port}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              {p.last_error ? (
+                                <Badge
+                                  variant="destructive"
+                                  className="px-1.5 py-0 text-[10px]"
+                                  data-tip="节点最近连通性异常"
+                                  data-tip-desc={p.last_error}
+                                >
+                                  异常
+                                </Badge>
+                              ) : p.last_latency_ms && p.last_latency_ms > 0 ? (
+                                <span
+                                  className={`font-mono text-xs tabular-nums ${
+                                    p.last_latency_ms < 220
+                                      ? "text-emerald-600 dark:text-emerald-400"
+                                      : p.last_latency_ms < 500
+                                        ? "text-amber-600 dark:text-amber-400"
+                                        : "text-rose-600 dark:text-rose-400"
+                                  }`}
+                                >
+                                  {p.last_latency_ms}ms
+                                </span>
+                              ) : null}
+                              <Button
+                                size="icon"
+                                variant="ghost"
+                                className="h-7 w-7"
+                                disabled={isTesting}
+                                data-tip="实测节点连通性"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleTestProxy(p.id);
+                                }}
+                              >
+                                {isTesting ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Gauge className="h-3.5 w-3.5" />
+                                )}
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
             <div className="space-y-4">
               {/* Quick Preset Bar */}
               <div className="flex flex-wrap items-center gap-1.5 rounded-xl border bg-muted/25 px-3.5 py-2.5">
@@ -5476,6 +6191,7 @@ export default function App() {
                 </div>
               )}
             </div>
+            )
           )}
 
           {/* VIEW 3: RESIDENTIAL NODES */}
@@ -5542,6 +6258,16 @@ export default function App() {
                                 <Badge variant="secondary" className="shrink-0 text-[10.5px]">
                                   {(p.protocol || "socks5").toUpperCase()}
                                 </Badge>
+                                {residentialMode === "global" && p.id === activeGlobalResProxy?.id && (
+                                  <Badge variant="success" className="shrink-0 text-[10.5px]">
+                                    全局主用
+                                  </Badge>
+                                )}
+                                {residentialMode === "global" && p.id === backupGlobalResProxy?.id && (
+                                  <Badge variant="outline" className="shrink-0 text-[10.5px]">
+                                    全局备用
+                                  </Badge>
+                                )}
                                 {boundSeriesCount > 0 && (
                                   <Badge variant="outline" className="shrink-0 text-[10.5px]">
                                     {boundSeriesCount} 模板
@@ -5718,6 +6444,24 @@ export default function App() {
                 })
               )}
             </div>
+          )}
+
+          {/* VIEW 3.5: OPENVPN INTERNAL NETWORK */}
+          {activeNav === "openvpn" && (
+            <OpenVPNView
+              config={ovpnConfig}
+              runtimeStatus={ovpnStatus}
+              privileged={Boolean(status?.privileged)}
+              isWindows={isWindows}
+              api={api}
+              refreshStatus={refreshStatus}
+              requestPrivilege={() => {
+                requestPrivilegeChange(true);
+              }}
+              showMsg={showMsg}
+              formatBytes={formatBytes}
+              importTriggerRef={ovpnImportTriggerRef}
+            />
           )}
 
           {/* VIEW 4: MONITOR */}
@@ -5936,7 +6680,9 @@ export default function App() {
                 <Card>
                   <CardContent className="p-3 space-y-2">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold">家宽模板用量与命中明细</span>
+                      <span className="text-xs font-semibold">
+                        {residentialMode === "global" ? "全局家宽用量与命中明细" : "家宽模板用量与命中明细"}
+                      </span>
                       <span className="font-mono text-[11px] text-muted-foreground">
                         总活跃 {monitorData?.active_residential || 0} 连接
                       </span>
@@ -6076,6 +6822,7 @@ export default function App() {
                           {(
                             [
                               ["all", "全部"],
+                              ["global", "全局"],
                               ["domain", "域名"],
                               ["app", "应用"],
                               ["tun", "TUN"],
@@ -6232,6 +6979,10 @@ export default function App() {
                                         <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10px] text-muted-foreground">
                                           直连
                                         </Badge>
+                                      ) : c.match_type === "global" ? (
+                                        <Badge variant="success" className="shrink-0 px-1.5 py-0 text-[10px]">
+                                          家宽/全局
+                                        </Badge>
                                       ) : c.match_type === "domain" ? (
                                         <Badge variant="success" className="shrink-0 px-1.5 py-0 text-[10px]">
                                           家宽/域名
@@ -6385,6 +7136,10 @@ export default function App() {
                                     ) : cat === "direct" ? (
                                       <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-muted-foreground">
                                         直连
+                                      </Badge>
+                                    ) : ev.match_type === "global" ? (
+                                      <Badge variant="success" className="px-1.5 py-0 text-[10px]">
+                                        家宽/全局
                                       </Badge>
                                     ) : ev.match_type === "domain" ? (
                                       <Badge variant="success" className="px-1.5 py-0 text-[10px]">
