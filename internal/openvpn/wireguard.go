@@ -950,7 +950,7 @@ func (s *wgSession) telemetryLoop(onTelemetry func(txBytes, rxBytes int64, hands
 		}
 	}
 
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {

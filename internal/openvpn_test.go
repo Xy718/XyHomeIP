@@ -824,3 +824,158 @@ func TestOpenVPNManager_RealBundledBinaryAcceptsRuntimeConfigAndCapturesErrors(t
 		t.Fatalf("expected actionable paren-free OpenVPN diagnostic instead of raw exit status 1, got: %q", badSt.LastError)
 	}
 }
+
+func TestOpenVPNManager_RealTimeSpeedHistoryAndTelemetryEndpoint(t *testing.T) {
+	t.Setenv("XYHOMEIP_NO_SYSPROXY", "1")
+	tmpDir := t.TempDir()
+
+	// Mock OpenVPN process that streams 3 seconds of realistic >BYTECOUNT:<in>,<out> traffic
+	mockBin := filepath.Join(tmpDir, "mock-openvpn-speed.py")
+	mockScript := `#!/usr/bin/env python3
+import re, socket, sys, threading, time
+
+cfg_path = sys.argv[sys.argv.index("--config") + 1]
+with open(cfg_path, "r", encoding="utf-8") as f:
+    cfg = f.read()
+
+m = re.search(r'^management\s+127\.0\.0\.1\s+(\d+)\s+"([^"]+)"', cfg, re.M)
+if not m:
+    sys.exit(2)
+port = int(m.group(1))
+with open(m.group(2), "r", encoding="utf-8") as pf:
+    secret = pf.read().strip()
+
+stop_ev = threading.Event()
+srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(("127.0.0.1", port))
+srv.listen(2)
+srv.settimeout(0.3)
+
+def handle(conn):
+    conn.sendall(b"ENTER PASSWORD:")
+    buf = b""
+    authed = False
+    while not stop_ev.is_set():
+        try:
+            chunk = conn.recv(1024)
+        except Exception:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        while b"\n" in buf:
+            line, buf = buf.split(b"\n", 1)
+            cmd = line.decode("utf-8", "replace").strip()
+            if not authed:
+                if cmd != secret:
+                    conn.close()
+                    return
+                authed = True
+                conn.sendall(b"SUCCESS: password is correct\r\n")
+                continue
+            if cmd.startswith("log on"):
+                conn.sendall(b">LOG:1700000001,I,Opened utun device utun8\r\n")
+            elif cmd.startswith("state on"):
+                conn.sendall(b">STATE:1700000002,CONNECTED,SUCCESS,10.8.0.42,198.51.100.200,1194\r\n")
+            elif cmd == "bytecount 1":
+                def stream_bytes():
+                    samples = [(0, 0), (524288, 131072), (1835008, 393216)]
+                    for rx, tx in samples:
+                        if stop_ev.is_set():
+                            return
+                        try:
+                            conn.sendall(f">BYTECOUNT:{rx},{tx}\r\n".encode("utf-8"))
+                        except Exception:
+                            return
+                        time.sleep(0.35)
+                threading.Thread(target=stream_bytes, daemon=True).start()
+            elif "SIGTERM" in cmd:
+                stop_ev.set()
+                return
+
+deadline = time.time() + 12
+while not stop_ev.is_set() and time.time() < deadline:
+    try:
+        c, _ = srv.accept()
+        threading.Thread(target=handle, args=(c,), daemon=True).start()
+    except socket.timeout:
+        continue
+srv.close()
+`
+	if err := os.WriteFile(mockBin, []byte(mockScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err := model.NewStore(filepath.Join(tmpDir, "cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispPort := singbox.PickFreeLoopbackPort(0, map[int]bool{})
+	_, _ = store.Update(func(c *model.AppConfig) error {
+		c.DispatcherPort = dispPort
+		c.Clash.SetSystemProxy = false
+		return nil
+	})
+
+	srv := daemon.NewServer(store, "/nonexistent-kernel-for-speed-test", tmpDir)
+	srv.SetDisableSystemProxy(true)
+	srv.OpenVPNManager().SetAllowUnprivilegedForTest(true)
+	srv.OpenVPNManager().SetCustomBinaryForTest(mockBin)
+	defer srv.Shutdown()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	cl := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 4 * time.Second}
+
+	bReq, _ := json.Marshal(map[string]any{
+		"raw_ovpn": syntheticInlineOVPN,
+		"enabled":  true,
+	})
+	req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/openvpn", bytes.NewReader(bReq))
+	req.Header.Set("X-XyHomeIP-Token", store.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := cl.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+
+	// Wait until /api/openvpn?telemetry=1 reports non-zero speed and at least 1 history point
+	var gotDownBps, gotUpBps float64
+	var gotHistLen int
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		tReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/openvpn?telemetry=1", nil)
+		tReq.Header.Set("X-XyHomeIP-Token", store.Token())
+		tResp, tErr := cl.Do(tReq)
+		if tErr == nil {
+			var payload map[string]any
+			_ = json.NewDecoder(tResp.Body).Decode(&payload)
+			_ = tResp.Body.Close()
+			if _, hasDiscovered := payload["discovered"]; hasDiscovered {
+				t.Fatalf("expected ?telemetry=1 fast path to omit heavy discovered filesystem scan")
+			}
+			if st, ok := payload["openvpn_status"].(map[string]any); ok {
+				d, _ := st["down_bps"].(float64)
+				u, _ := st["up_bps"].(float64)
+				if d > 0 {
+					gotDownBps = d
+				}
+				if u > 0 {
+					gotUpBps = u
+				}
+				if h, okH := st["history"].([]any); okH && len(h) > gotHistLen {
+					gotHistLen = len(h)
+				}
+				if gotDownBps > 100000 && gotUpBps > 20000 && gotHistLen >= 1 {
+					break
+				}
+			}
+		}
+		time.Sleep(120 * time.Millisecond)
+	}
+	if gotDownBps <= 100000 || gotUpBps <= 20000 || gotHistLen < 1 {
+		t.Fatalf("expected live speed telemetry & history points, got down_bps=%.0f up_bps=%.0f histLen=%d", gotDownBps, gotUpBps, gotHistLen)
+	}
+}

@@ -26,7 +26,7 @@ import (
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.12"
+var appVersion = "1.0.13"
 
 const (
 	wmDestroy        = 0x0002

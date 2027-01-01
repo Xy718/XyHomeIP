@@ -348,6 +348,12 @@ export interface OpenVPNConfig {
   profiles: OpenVPNProfile[];
 }
 
+export interface IntranetSpeedPoint {
+  time: string;
+  up_bps: number;
+  down_bps: number;
+}
+
 export interface OpenVPNRuntimeStatus {
   available: boolean;
   protocol?: IntranetProtocol | string;
@@ -368,6 +374,9 @@ export interface OpenVPNRuntimeStatus {
   connected_at?: string;
   up_bytes: number;
   down_bytes: number;
+  up_bps?: number;
+  down_bps?: number;
+  history?: IntranetSpeedPoint[];
   pushed_routes?: string[];
   effective_routes?: string[];
   dns_servers?: string[];

@@ -58,34 +58,44 @@ type OpenVPNConfig struct {
 	Profiles        []OpenVPNProfile `json:"profiles"`
 }
 
+// IntranetSpeedPoint records a 1-second throughput sample (bytes/sec) for the active intranet tunnel.
+type IntranetSpeedPoint struct {
+	Time    string `json:"time"`
+	UpBps   int64  `json:"up_bps"`
+	DownBps int64  `json:"down_bps"`
+}
+
 // OpenVPNRuntimeStatus describes live connection telemetry from the managed intranet tunnel engine
 // (OpenVPN, WireGuard userspace netstack, or SSH Bastion tunnel).
 type OpenVPNRuntimeStatus struct {
-	Available              bool     `json:"available"`
-	Protocol               string   `json:"protocol,omitempty"` // "openvpn" | "wireguard" | "ssh"
-	Version                string   `json:"version,omitempty"`
-	Enabled                bool     `json:"enabled"`
-	State                  string   `json:"state"` // "disconnected" | "connecting" | "connected" | "reconnecting" | "auth_failed" | "error"
-	ActiveProfileID        string   `json:"active_profile_id,omitempty"`
-	ActiveProfileName      string   `json:"active_profile_name,omitempty"`
-	Interface              string   `json:"interface,omitempty"`
-	LocalProxyPort         int      `json:"local_proxy_port,omitempty"`
-	LocalDNSPort           int      `json:"local_dns_port,omitempty"`
-	VirtualIP              string   `json:"virtual_ip,omitempty"`
-	GatewayIP              string   `json:"gateway_ip,omitempty"`
-	ServerAddr             string   `json:"server_addr,omitempty"`
-	HandshakeAt            string   `json:"handshake_at,omitempty"`
-	SSHFingerprint         string   `json:"ssh_fingerprint,omitempty"`
-	ConnectedSinceUnix     int64    `json:"connected_since_unix,omitempty"`
-	ConnectedAt            string   `json:"connected_at,omitempty"`
-	UpBytes                int64    `json:"up_bytes"`
-	DownBytes              int64    `json:"down_bytes"`
-	PushedRoutes           []string `json:"pushed_routes,omitempty"`
-	EffectiveRoutes        []string `json:"effective_routes,omitempty"`
-	DNSServers             []string `json:"dns_servers,omitempty"`
-	DNSDomains             []string `json:"dns_domains,omitempty"`
-	IgnoredRedirectGateway bool     `json:"ignored_redirect_gateway,omitempty"`
-	LastError              string   `json:"last_error,omitempty"`
+	Available              bool                 `json:"available"`
+	Protocol               string               `json:"protocol,omitempty"` // "openvpn" | "wireguard" | "ssh"
+	Version                string               `json:"version,omitempty"`
+	Enabled                bool                 `json:"enabled"`
+	State                  string               `json:"state"` // "disconnected" | "connecting" | "connected" | "reconnecting" | "auth_failed" | "error"
+	ActiveProfileID        string               `json:"active_profile_id,omitempty"`
+	ActiveProfileName      string               `json:"active_profile_name,omitempty"`
+	Interface              string               `json:"interface,omitempty"`
+	LocalProxyPort         int                  `json:"local_proxy_port,omitempty"`
+	LocalDNSPort           int                  `json:"local_dns_port,omitempty"`
+	VirtualIP              string               `json:"virtual_ip,omitempty"`
+	GatewayIP              string               `json:"gateway_ip,omitempty"`
+	ServerAddr             string               `json:"server_addr,omitempty"`
+	HandshakeAt            string               `json:"handshake_at,omitempty"`
+	SSHFingerprint         string               `json:"ssh_fingerprint,omitempty"`
+	ConnectedSinceUnix     int64                `json:"connected_since_unix,omitempty"`
+	ConnectedAt            string               `json:"connected_at,omitempty"`
+	UpBytes                int64                `json:"up_bytes"`
+	DownBytes              int64                `json:"down_bytes"`
+	UpBps                  int64                `json:"up_bps"`
+	DownBps                int64                `json:"down_bps"`
+	History                []IntranetSpeedPoint `json:"history,omitempty"`
+	PushedRoutes           []string             `json:"pushed_routes,omitempty"`
+	EffectiveRoutes        []string             `json:"effective_routes,omitempty"`
+	DNSServers             []string             `json:"dns_servers,omitempty"`
+	DNSDomains             []string             `json:"dns_domains,omitempty"`
+	IgnoredRedirectGateway bool                 `json:"ignored_redirect_gateway,omitempty"`
+	LastError              string               `json:"last_error,omitempty"`
 }
 
 // DiscoveredLocalOVPN describes an existing .ovpn or WireGuard .conf file discovered on the local machine for one-click import.

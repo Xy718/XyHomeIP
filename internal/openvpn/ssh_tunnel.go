@@ -238,7 +238,7 @@ func (s *sshSession) dialThroughSSH(ctx context.Context, network, address string
 
 func (s *sshSession) telemetryLoop() {
 	defer s.wg.Done()
-	ticker := time.NewTicker(2 * time.Second)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
 		select {

@@ -154,6 +154,13 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		cfg := s.store.Snapshot()
+		if r.URL.Query().Get("telemetry") == "1" {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"ok":             true,
+				"openvpn_status": s.ovpn.Status(cfg),
+			})
+			return
+		}
 		scrubbed := scrubConfigPasswords(cfg)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":             true,

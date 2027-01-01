@@ -29,6 +29,8 @@ const (
 	StateReconnecting = "reconnecting"
 	StateAuthFailed   = "auth_failed"
 	StateError        = "error"
+
+	maxSpeedHistoryPoints = 60
 )
 
 var (
@@ -360,6 +362,7 @@ type Manager struct {
 	proc           *platformProcess
 	wgSess         *wgSession
 	sshSess        *sshSession
+	speedStopCh    chan struct{}
 	sessionSeq     uint64
 	mgmtPort       int
 	mgmtSecret     string
@@ -367,6 +370,14 @@ type Manager struct {
 	stopIntent     bool
 	lastSpecHash   string
 	failedSpecHash string
+
+	rateSeeded        bool
+	lastByteSampleAt  time.Time
+	prevSampleUp      int64
+	prevSampleDown    int64
+	liveUpBps         int64
+	liveDownBps       int64
+	lastRateUpdatedAt time.Time
 
 	status          model.OpenVPNRuntimeStatus
 	remoteServerIPs []string
@@ -439,6 +450,124 @@ func (m *Manager) notifyStateChanged() {
 	}
 }
 
+func (m *Manager) resetSpeedBaselineLocked() {
+	m.rateSeeded = false
+	m.lastByteSampleAt = time.Time{}
+	m.prevSampleUp = 0
+	m.prevSampleDown = 0
+	m.liveUpBps = 0
+	m.liveDownBps = 0
+	m.lastRateUpdatedAt = time.Time{}
+}
+
+// RecordByteSampleForTest feeds cumulative uplink/downlink byte counters into the throughput estimator for unit tests.
+func (m *Manager) RecordByteSampleForTest(upBytes, downBytes int64) {
+	m.recordByteCounterSample(upBytes, downBytes)
+}
+
+func (m *Manager) recordByteCounterSample(upBytes, downBytes int64) {
+	now := time.Now()
+	m.stateMu.Lock()
+	defer m.stateMu.Unlock()
+
+	m.status.UpBytes = upBytes
+	m.status.DownBytes = downBytes
+
+	if !m.rateSeeded || upBytes < m.prevSampleUp || downBytes < m.prevSampleDown {
+		m.liveUpBps = 0
+		m.liveDownBps = 0
+		if !m.rateSeeded && m.status.ConnectedSinceUnix > 0 && (upBytes > 0 || downBytes > 0) {
+			elapsedMs := now.Sub(time.Unix(m.status.ConnectedSinceUnix, 0)).Milliseconds()
+			if elapsedMs < 500 {
+				elapsedMs = 500
+			} else if elapsedMs > 5000 {
+				elapsedMs = 5000
+			}
+			m.liveUpBps = (upBytes * 1000) / elapsedMs
+			m.liveDownBps = (downBytes * 1000) / elapsedMs
+		}
+		m.rateSeeded = true
+		m.prevSampleUp = upBytes
+		m.prevSampleDown = downBytes
+		m.lastByteSampleAt = now
+		m.lastRateUpdatedAt = now
+	} else {
+		dtMs := now.Sub(m.lastByteSampleAt).Milliseconds()
+		if dtMs >= 200 {
+			dUp := upBytes - m.prevSampleUp
+			dDown := downBytes - m.prevSampleDown
+			m.liveUpBps = (dUp * 1000) / dtMs
+			m.liveDownBps = (dDown * 1000) / dtMs
+			m.prevSampleUp = upBytes
+			m.prevSampleDown = downBytes
+			m.lastByteSampleAt = now
+			m.lastRateUpdatedAt = now
+		}
+	}
+	m.status.UpBps = m.liveUpBps
+	m.status.DownBps = m.liveDownBps
+}
+
+func (m *Manager) stopSpeedSamplerLocked() {
+	if m.speedStopCh != nil {
+		close(m.speedStopCh)
+		m.speedStopCh = nil
+	}
+}
+
+func (m *Manager) startSpeedSamplerLocked(seq uint64) {
+	m.stopSpeedSamplerLocked()
+	stopCh := make(chan struct{})
+	m.speedStopCh = stopCh
+	go m.runSpeedSampler(seq, stopCh)
+}
+
+func (m *Manager) runSpeedSampler(seq uint64, stopCh <-chan struct{}) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case now := <-ticker.C:
+			m.mu.Lock()
+			active := m.sessionSeq == seq && !m.stopIntent
+			m.mu.Unlock()
+			if !active {
+				return
+			}
+
+			m.stateMu.Lock()
+			if m.status.State != StateConnected && m.status.State != StateReconnecting {
+				m.stateMu.Unlock()
+				continue
+			}
+			upRate := m.liveUpBps
+			downRate := m.liveDownBps
+			if m.lastRateUpdatedAt.IsZero() || now.Sub(m.lastRateUpdatedAt) > 1800*time.Millisecond {
+				upRate = 0
+				downRate = 0
+				m.liveUpBps = 0
+				m.liveDownBps = 0
+			}
+			m.status.UpBps = upRate
+			m.status.DownBps = downRate
+			pt := model.IntranetSpeedPoint{
+				Time:    now.Format("15:04:05"),
+				UpBps:   upRate,
+				DownBps: downRate,
+			}
+			if len(m.status.History) >= maxSpeedHistoryPoints {
+				copy(m.status.History, m.status.History[1:])
+				m.status.History[len(m.status.History)-1] = pt
+			} else {
+				m.status.History = append(m.status.History, pt)
+			}
+			m.stateMu.Unlock()
+		}
+	}
+}
+
 func (m *Manager) Status(cfg model.AppConfig) model.OpenVPNRuntimeStatus {
 	bin := m.resolveBinary()
 	ver := ""
@@ -453,6 +582,9 @@ func (m *Manager) Status(cfg model.AppConfig) model.OpenVPNRuntimeStatus {
 
 	m.stateMu.RLock()
 	st := m.status
+	if len(st.History) > 0 {
+		st.History = append([]model.IntranetSpeedPoint(nil), st.History...)
+	}
 	m.stateMu.RUnlock()
 
 	if st.Protocol == "" {
@@ -696,13 +828,12 @@ func (m *Manager) applyWireGuardLocked(prof model.OpenVPNProfile) error {
 		if !current {
 			return
 		}
-		m.stateMu.Lock()
-		m.status.UpBytes = txBytes
-		m.status.DownBytes = rxBytes
 		if hsUnix > 0 {
+			m.stateMu.Lock()
 			m.status.HandshakeAt = time.Unix(hsUnix, 0).Format("15:04:05")
+			m.stateMu.Unlock()
 		}
-		m.stateMu.Unlock()
+		m.recordByteCounterSample(txBytes, rxBytes)
 	})
 	if startErr != nil {
 		m.failedSpecHash = specHash
@@ -725,6 +856,7 @@ func (m *Manager) applyWireGuardLocked(prof model.OpenVPNProfile) error {
 	m.lastSpecHash = specHash
 
 	m.stateMu.Lock()
+	m.resetSpeedBaselineLocked()
 	m.status = model.OpenVPNRuntimeStatus{
 		Available:              true,
 		Protocol:               model.IntranetProtocolWireGuard,
@@ -747,6 +879,7 @@ func (m *Manager) applyWireGuardLocked(prof model.OpenVPNProfile) error {
 	}
 	m.remoteServerIPs = remoteIPs
 	m.stateMu.Unlock()
+	m.startSpeedSamplerLocked(seq)
 	return nil
 }
 
@@ -915,10 +1048,7 @@ func (m *Manager) applySSHLocked(prof model.OpenVPNProfile) error {
 				return
 			}
 			m.mu.Unlock()
-			m.stateMu.Lock()
-			m.status.UpBytes = upBytes
-			m.status.DownBytes = downBytes
-			m.stateMu.Unlock()
+			m.recordByteCounterSample(upBytes, downBytes)
 		},
 	}
 
@@ -949,6 +1079,7 @@ func (m *Manager) applySSHLocked(prof model.OpenVPNProfile) error {
 	m.lastSpecHash = specHash
 
 	m.stateMu.Lock()
+	m.resetSpeedBaselineLocked()
 	// Preserve StateConnected if fast loopback SSH handshake already completed before stateMu was acquired
 	if m.status.ActiveProfileID != prof.ID || (m.status.State != StateConnected && m.status.State != StateAuthFailed && m.status.State != StateError) {
 		m.status = model.OpenVPNRuntimeStatus{
@@ -972,6 +1103,7 @@ func (m *Manager) applySSHLocked(prof model.OpenVPNProfile) error {
 		m.status.LocalProxyPort = sess.SOCKSPort()
 	}
 	m.stateMu.Unlock()
+	m.startSpeedSamplerLocked(seq)
 	return nil
 }
 
@@ -1185,6 +1317,7 @@ func (m *Manager) applyOpenVPNLocked(prof model.OpenVPNProfile) error {
 	initDomains := model.ToASCIIDomainSlice(prof.ExtraDomains)
 	initRoutes := append([]string(nil), prof.ExtraCIDRs...)
 	m.stateMu.Lock()
+	m.resetSpeedBaselineLocked()
 	m.status = model.OpenVPNRuntimeStatus{
 		Protocol:          model.IntranetProtocolOpenVPN,
 		Enabled:           true,
@@ -1198,6 +1331,7 @@ func (m *Manager) applyOpenVPNLocked(prof model.OpenVPNProfile) error {
 	}
 	m.remoteServerIPs = preResolvedRemotes
 	m.stateMu.Unlock()
+	m.startSpeedSamplerLocked(seq)
 
 	mgmtDone := make(chan struct{})
 	go m.watchProcessLifecycle(seq, proc, specHash, mgmtDone)
@@ -1232,12 +1366,16 @@ func (m *Manager) Stop() {
 	m.stopLocked()
 	m.lastSpecHash = ""
 	m.stateMu.Lock()
+	m.resetSpeedBaselineLocked()
 	m.status.Enabled = false
 	m.status.State = StateDisconnected
 	m.status.LocalProxyPort = 0
 	m.status.LocalDNSPort = 0
 	m.status.UpBytes = 0
 	m.status.DownBytes = 0
+	m.status.UpBps = 0
+	m.status.DownBps = 0
+	m.status.History = nil
 	m.remoteServerIPs = nil
 	m.stateMu.Unlock()
 }
@@ -1250,6 +1388,7 @@ func (m *Manager) cleanupCredentialFilesLocked() {
 
 func (m *Manager) stopLocked() {
 	m.stopIntent = true
+	m.stopSpeedSamplerLocked()
 	conn := m.mgmtConn
 	m.mgmtConn = nil
 	proc := m.proc
@@ -1300,6 +1439,7 @@ func (m *Manager) watchProcessLifecycle(seq uint64, proc *platformProcess, specH
 	isCurrent := m.sessionSeq == seq
 	intentional = m.stopIntent
 	if isCurrent {
+		m.stopSpeedSamplerLocked()
 		m.proc = nil
 		if m.mgmtConn != nil {
 			_ = m.mgmtConn.Close()
@@ -1321,6 +1461,8 @@ func (m *Manager) watchProcessLifecycle(seq uint64, proc *platformProcess, specH
 	needNotify := false
 	m.stateMu.Lock()
 	wasConnected := m.status.State == StateConnected
+	m.status.UpBps = 0
+	m.status.DownBps = 0
 	if intentional {
 		m.status.State = StateDisconnected
 	} else {
@@ -1409,7 +1551,7 @@ func (m *Manager) runManagementLoop(
 	if secret != "" {
 		_, _ = io.WriteString(conn, secret+"\r\n")
 	}
-	_, _ = io.WriteString(conn, "log on all\r\nstate on all\r\nbytecount 2\r\n")
+	_, _ = io.WriteString(conn, "log on all\r\nstate on all\r\nbytecount 1\r\n")
 	_ = conn.SetWriteDeadline(time.Time{})
 
 	extraDomainsASCII := model.ToASCIIDomainSlice(prof.ExtraDomains)
@@ -1459,10 +1601,7 @@ func (m *Manager) handleManagementLine(
 		inB, err1 := strconv.ParseInt(strings.TrimSpace(inStr), 10, 64)
 		outB, err2 := strconv.ParseInt(strings.TrimSpace(outStr), 10, 64)
 		if err1 == nil && err2 == nil {
-			m.stateMu.Lock()
-			m.status.DownBytes = inB
-			m.status.UpBytes = outB
-			m.stateMu.Unlock()
+			m.recordByteCounterSample(outB, inB)
 		}
 
 	case strings.HasPrefix(line, ">LOG:"):

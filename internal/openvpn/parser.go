@@ -745,7 +745,7 @@ func DiscoverLocalOVPNFiles(userHome string) []model.DiscoveredLocalOVPN {
 			if dispName == "" {
 				dispName = extractFriendlyProfileCommentName(string(b), clean)
 			}
-			// If OpenVPN Connect stored a numeric timestamp filename like "1749800193752.ovpn" without metadata, label cleanly with server
+			// If OpenVPN Connect stored a numeric timestamp filename like "1700000000000.ovpn" without metadata, label cleanly with server
 			if isAllDigits(dispName) && parsed.Server != "" {
 				dispName = "OpenVPN " + parsed.Server
 			}

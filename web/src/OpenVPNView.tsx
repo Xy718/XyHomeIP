@@ -1,4 +1,14 @@
-import { type DragEvent, type MutableRefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type MutableRefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -26,9 +36,11 @@ import { Label } from "@/components/ui/label";
 import type { NotifyVariant } from "@/components/ui/notify";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { startSerialPollLoop } from "@/polling";
 import type {
   DiscoveredLocalOVPN,
   IntranetProtocol,
+  IntranetSpeedPoint,
   OpenVPNConfig,
   OpenVPNProfile,
   OpenVPNRuntimeStatus,
@@ -109,6 +121,226 @@ function protocolBadgeClass(proto: IntranetProtocol): string {
   }
 }
 
+function IntranetSpeedChart({
+  history,
+  liveDownBps,
+  liveUpBps,
+  totalDownBytes,
+  totalUpBytes,
+  formatBytes,
+}: {
+  history?: IntranetSpeedPoint[];
+  liveDownBps?: number;
+  liveUpBps?: number;
+  totalDownBytes: number;
+  totalUpBytes: number;
+  formatBytes: (bytes?: number) => string;
+}) {
+  const gradUid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const dlGradId = `ovpnDlGrad-${gradUid}`;
+  const ulGradId = `ovpnUlGrad-${gradUid}`;
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const formatRate = useCallback(
+    (bps?: number) => {
+      const v = bps && bps > 0 ? bps : 0;
+      if (v === 0) return "0 B/s";
+      return `${formatBytes(v)}/s`;
+    },
+    [formatBytes]
+  );
+
+  const slots = 60;
+  const padded = useMemo(() => {
+    const src = history || [];
+    const tail = src.slice(-slots);
+    const padCount = Math.max(0, slots - tail.length);
+    const empty: IntranetSpeedPoint = { time: "", up_bps: 0, down_bps: 0 };
+    return [...Array.from({ length: padCount }, () => empty), ...tail];
+  }, [history]);
+
+  const downSeries = useMemo(() => padded.map((p) => (p.down_bps > 0 ? p.down_bps : 0)), [padded]);
+  const upSeries = useMemo(() => padded.map((p) => (p.up_bps > 0 ? p.up_bps : 0)), [padded]);
+  const peakBps = useMemo(
+    () => Math.max(0, liveDownBps || 0, liveUpBps || 0, ...downSeries, ...upSeries),
+    [downSeries, liveDownBps, liveUpBps, upSeries]
+  );
+  const scaleCeil = Math.max(4 * 1024, peakBps);
+
+  const w = 360;
+  const h = 76;
+  const topPad = 14;
+  const bottomPad = 3;
+  const usableH = h - topPad - bottomPad;
+
+  const valueToY = (v: number) => h - bottomPad - Math.min(1, Math.max(0, v) / scaleCeil) * usableH;
+
+  const buildPath = (vals: number[]) =>
+    vals
+      .map((v, i) => {
+        const x = (i / (slots - 1)) * w;
+        const y = valueToY(v);
+        return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+
+  const downLine = buildPath(downSeries);
+  const downArea = `${downLine} L${w},${h} L0,${h} Z`;
+  const upLine = buildPath(upSeries);
+  const upArea = `${upLine} L${w},${h} L0,${h} Z`;
+
+  const handleMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    setHoverIdx(Math.round(ratio * (slots - 1)));
+  };
+
+  const hoveredPoint = hoverIdx !== null ? padded[hoverIdx] : null;
+  const hoverPctX = hoverIdx !== null ? (hoverIdx / (slots - 1)) * 100 : 0;
+  const hoverDownPctY = hoveredPoint ? (valueToY(hoveredPoint.down_bps) / h) * 100 : 0;
+  const hoverUpPctY = hoveredPoint ? (valueToY(hoveredPoint.up_bps) / h) * 100 : 0;
+
+  return (
+    <div className="space-y-2 border-t border-border/60 pt-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+          <div className="inline-flex items-center gap-1.5">
+            <ArrowDown className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+            <span className="text-[11px] font-medium text-muted-foreground">下行</span>
+            <span className="font-mono text-sm font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {formatRate(liveDownBps)}
+            </span>
+            <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+              累计 {formatBytes(totalDownBytes)}
+            </code>
+          </div>
+
+          <div className="inline-flex items-center gap-1.5">
+            <ArrowUp className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+            <span className="text-[11px] font-medium text-muted-foreground">上行</span>
+            <span className="font-mono text-sm font-bold tabular-nums text-sky-600 dark:text-sky-400">
+              {formatRate(liveUpBps)}
+            </span>
+            <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] tabular-nums text-muted-foreground">
+              累计 {formatBytes(totalUpBytes)}
+            </code>
+          </div>
+        </div>
+
+        <div className="ml-auto inline-flex items-center gap-1.5 text-[11px]">
+          {hoveredPoint && hoveredPoint.time ? (
+            <>
+              <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] tabular-nums text-foreground">
+                {hoveredPoint.time}
+              </code>
+              <span className="font-mono text-[11px] tabular-nums text-emerald-600 dark:text-emerald-400">
+                {formatRate(hoveredPoint.down_bps)}
+              </span>
+              <span className="text-muted-foreground">/</span>
+              <span className="font-mono text-[11px] tabular-nums text-sky-600 dark:text-sky-400">
+                {formatRate(hoveredPoint.up_bps)}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="text-[11px] text-muted-foreground">60s 峰值</span>
+              <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] tabular-nums text-foreground/85">
+                {formatRate(peakBps)}
+              </code>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => setHoverIdx(null)}
+        className="relative h-[76px] w-full overflow-hidden rounded-md border border-border/50 bg-muted/25 select-none cursor-crosshair"
+      >
+        <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-full w-full">
+          <defs>
+            <linearGradient id={dlGradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgb(16 185 129)" stopOpacity="0.30" />
+              <stop offset="100%" stopColor="rgb(16 185 129)" stopOpacity="0.02" />
+            </linearGradient>
+            <linearGradient id={ulGradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="rgb(14 165 233)" stopOpacity="0.20" />
+              <stop offset="100%" stopColor="rgb(14 165 233)" stopOpacity="0.01" />
+            </linearGradient>
+          </defs>
+          <line
+            x1="0"
+            y1={(h * 0.35).toFixed(1)}
+            x2={w}
+            y2={(h * 0.35).toFixed(1)}
+            stroke="currentColor"
+            strokeOpacity="0.08"
+            strokeDasharray="3 3"
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1="0"
+            y1={(h * 0.68).toFixed(1)}
+            x2={w}
+            y2={(h * 0.68).toFixed(1)}
+            stroke="currentColor"
+            strokeOpacity="0.08"
+            strokeDasharray="3 3"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path d={upArea} fill={`url(#${ulGradId})`} />
+          <path d={downArea} fill={`url(#${dlGradId})`} />
+          <path
+            d={upLine}
+            fill="none"
+            stroke="rgb(14 165 233)"
+            strokeWidth="1.3"
+            strokeOpacity="0.9"
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d={downLine}
+            fill="none"
+            stroke="rgb(16 185 129)"
+            strokeWidth="1.65"
+            vectorEffect="non-scaling-stroke"
+          />
+          {hoverIdx !== null && (
+            <line
+              x1={((hoverIdx / (slots - 1)) * w).toFixed(1)}
+              y1="0"
+              x2={((hoverIdx / (slots - 1)) * w).toFixed(1)}
+              y2={h}
+              stroke="currentColor"
+              strokeOpacity="0.28"
+              strokeDasharray="2 2"
+              vectorEffect="non-scaling-stroke"
+            />
+          )}
+        </svg>
+
+        {hoveredPoint && (
+          <>
+            <span
+              style={{ left: `${hoverPctX}%`, top: `${hoverUpPctY}%` }}
+              className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-background bg-sky-500 shadow-sm"
+            />
+            <span
+              style={{ left: `${hoverPctX}%`, top: `${hoverDownPctY}%` }}
+              className="pointer-events-none absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-background bg-emerald-500 shadow-sm"
+            />
+          </>
+        )}
+
+        <span className="pointer-events-none absolute left-1.5 top-1 rounded bg-background/75 px-1 py-0 font-mono text-[9.5px] tabular-nums text-muted-foreground/80 backdrop-blur-[1px]">
+          {formatRate(scaleCeil)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 export function OpenVPNView({
   config,
   runtimeStatus,
@@ -154,10 +386,43 @@ export function OpenVPNView({
   const [expandedRules, setExpandedRules] = useState<Record<string, boolean>>({});
   const [expandedCreds, setExpandedCreds] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, ProfileDraft>>({});
+  const [fastTelemetry, setFastTelemetry] = useState<OpenVPNRuntimeStatus | null>(null);
 
   const profiles = useMemo(() => config?.profiles || [], [config?.profiles]);
   const activeProfileId = config?.active_profile_id || profiles[0]?.id || "";
   const ovpnEnabled = Boolean(config?.enabled && profiles.length > 0);
+
+  useEffect(() => {
+    if (!ovpnEnabled) {
+      setFastTelemetry(null);
+      return;
+    }
+    const pollTelemetry = async () => {
+      try {
+        const res = await api<{ ok: boolean; openvpn_status?: OpenVPNRuntimeStatus }>(
+          "/api/openvpn?telemetry=1",
+          "GET"
+        );
+        if (res.openvpn_status) {
+          setFastTelemetry(res.openvpn_status);
+        }
+      } catch {
+        // ignore transient background telemetry errors
+      }
+    };
+    return startSerialPollLoop(pollTelemetry, 1000, { immediate: true });
+  }, [api, ovpnEnabled, activeProfileId]);
+
+  const effectiveRuntimeStatus = useMemo(() => {
+    if (
+      ovpnEnabled &&
+      fastTelemetry &&
+      (!activeProfileId || !fastTelemetry.active_profile_id || fastTelemetry.active_profile_id === activeProfileId)
+    ) {
+      return fastTelemetry;
+    }
+    return runtimeStatus;
+  }, [activeProfileId, fastTelemetry, ovpnEnabled, runtimeStatus]);
 
   const activeProfile = useMemo(
     () => profiles.find((p) => p.id === activeProfileId) || profiles[0],
@@ -236,7 +501,7 @@ export function OpenVPNView({
   }, [discovered, profiles]);
 
   const visibleExternalTunnels = useMemo(() => {
-    const managedIface = (runtimeStatus?.interface || "").trim().toLowerCase();
+    const managedIface = (effectiveRuntimeStatus?.interface || "").trim().toLowerCase();
     return externalTunnels.filter((vt) => {
       const iface = (vt.interface || "").trim();
       if (!iface) return false;
@@ -244,7 +509,7 @@ export function OpenVPNView({
       if ((vt.owner_name || "").trim().startsWith("内网专网")) return false;
       return (vt.routes?.length || 0) > 0 || (vt.dns_domains?.length || 0) > 0;
     });
-  }, [externalTunnels, runtimeStatus?.interface]);
+  }, [externalTunnels, effectiveRuntimeStatus?.interface]);
 
   const hasActiveExternalOpenVPN = useMemo(
     () => visibleExternalTunnels.some((vt) => /openvpn|tunnelblick|viscosity/i.test(vt.owner_name || "")),
@@ -1060,7 +1325,7 @@ export function OpenVPNView({
             const proto = resolveProfileProtocol(p.type);
             const isSelected = p.id === activeProfileId;
             const isActiveRunning = ovpnEnabled && isSelected;
-            const st = isSelected ? runtimeStatus : undefined;
+            const st = isSelected ? effectiveRuntimeStatus : undefined;
             const liveState = isActiveRunning ? st?.state || "connecting" : "disconnected";
             const isBusy = busyProfileId === p.id;
             const policy: VPNRoutePolicy = p.route_policy === "full" ? "full" : "split";
@@ -1196,85 +1461,107 @@ export function OpenVPNView({
                     </div>
                   </div>
 
-                  {/* Row 2: Live Tunnel Telemetry or Error */}
+                  {/* Row 2: Live Tunnel Telemetry, Real-Time Speed Chart & Error */}
                   {isActiveRunning && st && (
                     <div className="space-y-2">
-                      {(st.virtual_ip || st.interface || st.local_proxy_port || st.up_bytes > 0 || st.down_bytes > 0) && (
-                        <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-background/70 px-3 py-2 text-xs">
-                          {st.virtual_ip && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-muted-foreground">虚拟 IP</span>
-                              <code className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono font-medium text-emerald-700 dark:text-emerald-300">
-                                {st.virtual_ip}
-                              </code>
-                            </div>
-                          )}
-                          {st.gateway_ip && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-muted-foreground">专网网关</span>
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                                {st.gateway_ip}
-                              </code>
-                            </div>
-                          )}
-                          {proto === "openvpn" && st.interface && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-muted-foreground">隧道网卡</span>
-                              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
-                                {st.interface}
-                              </code>
-                            </div>
-                          )}
-                          {(proto === "wireguard" || proto === "ssh") && st.local_proxy_port && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-muted-foreground">接管范围</span>
-                              <Badge
-                                variant="secondary"
-                                className="px-1.5 py-0 text-[10.5px] font-normal"
-                                data-tip={
-                                  tunActive
-                                    ? "TUN 虚拟网卡与系统代理均已激活，终端工具、数据库客户端与浏览器均可直连内网"
-                                    : "当前通过系统代理接管浏览器与应用专网流量；开启左下角 TUN 网卡可支持终端 SSH 与数据库全局直连"
-                                }
+                      {(st.virtual_ip ||
+                        st.interface ||
+                        st.local_proxy_port ||
+                        liveState === "connected" ||
+                        st.up_bytes > 0 ||
+                        st.down_bytes > 0) && (
+                        <div className="rounded-lg border bg-background/70 px-3 py-2.5 text-xs">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {st.virtual_ip && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-muted-foreground">虚拟 IP</span>
+                                <code className="rounded bg-emerald-500/10 px-1.5 py-0.5 font-mono font-medium text-emerald-700 dark:text-emerald-300">
+                                  {st.virtual_ip}
+                                </code>
+                              </div>
+                            )}
+                            {st.gateway_ip && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-muted-foreground">专网网关</span>
+                                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                                  {st.gateway_ip}
+                                </code>
+                              </div>
+                            )}
+                            {proto === "openvpn" && st.interface && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-muted-foreground">隧道网卡</span>
+                                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">
+                                  {st.interface}
+                                </code>
+                              </div>
+                            )}
+                            {(proto === "wireguard" || proto === "ssh") && st.local_proxy_port && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-muted-foreground">接管范围</span>
+                                <Badge
+                                  variant="secondary"
+                                  className="px-1.5 py-0 text-[10.5px] font-normal"
+                                  data-tip={
+                                    tunActive
+                                      ? "TUN 虚拟网卡与系统代理均已激活，终端工具、数据库客户端与浏览器均可直连内网"
+                                      : "当前通过系统代理接管浏览器与应用专网流量；开启左下角 TUN 网卡可支持终端 SSH 与数据库全局直连"
+                                  }
+                                >
+                                  {tunActive ? "TUN 全局与系统代理" : "系统代理分流"}
+                                </Badge>
+                              </div>
+                            )}
+                            {proto === "wireguard" && st.handshake_at && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-muted-foreground">最近握手</span>
+                                <code className="font-mono text-[11px]">{st.handshake_at}</code>
+                              </div>
+                            )}
+                            {proto === "ssh" && st.ssh_fingerprint && (
+                              <div
+                                className="inline-flex items-center gap-1.5"
+                                data-tip="远端跳板机公钥指纹"
+                                data-tip-desc={st.ssh_fingerprint}
                               >
-                                {tunActive ? "TUN 全局与系统代理" : "系统代理分流"}
-                              </Badge>
-                            </div>
-                          )}
-                          {proto === "wireguard" && st.handshake_at && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-muted-foreground">最近握手</span>
-                              <code className="font-mono text-[11px]">{st.handshake_at}</code>
-                            </div>
-                          )}
-                          {proto === "ssh" && st.ssh_fingerprint && (
-                            <div
-                              className="inline-flex items-center gap-1.5"
-                              data-tip="远端跳板机公钥指纹"
-                              data-tip-desc={st.ssh_fingerprint}
-                            >
-                              <span className="text-muted-foreground">主机指纹</span>
-                              <code className="max-w-[160px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px]">
-                                {st.ssh_fingerprint}
-                              </code>
-                            </div>
-                          )}
-                          {st.connected_at && (
-                            <div className="inline-flex items-center gap-1.5">
-                              <span className="text-muted-foreground">连通时刻</span>
-                              <code className="font-mono text-[11px]">{st.connected_at}</code>
-                            </div>
-                          )}
-                          <div className="ml-auto inline-flex items-center gap-2.5 font-mono text-[11px] tabular-nums">
-                            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
-                              <ArrowDown className="h-3 w-3" />
-                              {formatBytes(st.down_bytes)}
-                            </span>
-                            <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400">
-                              <ArrowUp className="h-3 w-3" />
-                              {formatBytes(st.up_bytes)}
-                            </span>
+                                <span className="text-muted-foreground">主机指纹</span>
+                                <code className="max-w-[160px] truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[10.5px]">
+                                  {st.ssh_fingerprint}
+                                </code>
+                              </div>
+                            )}
+                            {st.connected_at && (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="text-muted-foreground">连通时刻</span>
+                                <code className="font-mono text-[11px]">{st.connected_at}</code>
+                              </div>
+                            )}
+                            {liveState !== "connected" && (st.up_bytes > 0 || st.down_bytes > 0) && (
+                              <div className="ml-auto inline-flex items-center gap-2.5 font-mono text-[11px] tabular-nums">
+                                <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
+                                  <ArrowDown className="h-3 w-3" />
+                                  {formatBytes(st.down_bytes)}
+                                </span>
+                                <span className="inline-flex items-center gap-1 text-sky-600 dark:text-sky-400">
+                                  <ArrowUp className="h-3 w-3" />
+                                  {formatBytes(st.up_bytes)}
+                                </span>
+                              </div>
+                            )}
                           </div>
+
+                          {(liveState === "connected" || (st.history?.length || 0) > 0) && (
+                            <div className="mt-2">
+                              <IntranetSpeedChart
+                                history={st.history}
+                                liveDownBps={st.down_bps}
+                                liveUpBps={st.up_bps}
+                                totalDownBytes={st.down_bytes}
+                                totalUpBytes={st.up_bytes}
+                                formatBytes={formatBytes}
+                              />
+                            </div>
+                          )}
                         </div>
                       )}
 
