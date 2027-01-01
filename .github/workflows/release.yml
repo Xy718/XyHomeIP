@@ -210,8 +210,8 @@ jobs:
           cat <<EOF > "$NOTES_FILE"
           ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.8\`、\`sing-box v1.13.19\` 与 \`OpenVPN 2.6.12\`）
 
-          - **修复 macOS 高并发测速连接失败（提升 \`RLIMIT_NOFILE\` 句柄上限）**：在守护进程 \`xyhomeipd\` 启动及子进程拉起阶段显式调用 \`syscall.Setrlimit\` 将文件描述符软上限提升至 \`65536+\`，并在 macOS \`LaunchDaemon\` 配置中补齐 \`SoftResourceLimits\` / \`HardResourceLimits\`（\`NumberOfFiles = 65536\`），彻底解决 Go 子进程默认还原 \`256\` 句柄上限导致 Rust \`traffic-box\` 在测速网等多线程高并发场景下触发 \`Too many open files (os error 24)\` 的问题。
-          - **过滤本机句柄压力日志防误熔断**：日志健康巡检忽略本机 \`Too many open files\` 系统资源报错，避免极端并发压力下误将正常上游节点标记隔离。
+          - **修复 GitHub API 限流回退 Atom 源时在线升级被拦截的问题**：统一支持仅含 \`BrowserDownloadURL\` 直链的 Release 资产校验与一键升级，并兼容共享代理出口匿名限流叠加本地过期 \`gh\` 凭据时的自动回退，确保任意网络环境下检查到新版本后均可直接下载校验并完成升级。
+          - **包含 \`v1.0.8\` 高并发文件句柄上限修复**：守护进程与 \`LaunchDaemon\` 默认提升 \`RLIMIT_NOFILE\` 至 \`65536+\`，解决多线程测速场景下的 \`Too many open files\` 断连问题。
           EOF
 
           ASSETS=(

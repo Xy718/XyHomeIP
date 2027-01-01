@@ -812,3 +812,166 @@ func TestPingAppIdentityAndVersion(t *testing.T) {
 		t.Fatalf("unexpected /api/ping payload: %+v (want app=xyhomeip version=%s)", payload, DaemonVersion)
 	}
 }
+
+func TestAtomFeedRateLimitFallbackCheckAndApplyInstall(t *testing.T) {
+	tmpDir := t.TempDir()
+	targetApp := filepath.Join(tmpDir, "XyHomeIP.app")
+	daemonRelPath := "Contents/MacOS/xyhomeipd"
+	if runtime.GOOS == "windows" {
+		targetApp = filepath.Join(tmpDir, "XyHomeIP")
+		daemonRelPath = "xyhomeipd.exe"
+		if err := os.MkdirAll(targetApp, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(targetApp, "xyhomeipd.exe"), []byte("daemon-v1.0.6"), 0o755)
+		_ = os.WriteFile(filepath.Join(targetApp, "XyHomeIP.exe"), []byte("ui-daemon-v1.0.6"), 0o755)
+	} else {
+		if err := os.MkdirAll(filepath.Join(targetApp, "Contents/MacOS"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/xyhomeipd"), []byte("daemon-v1.0.6"), 0o755)
+		_ = os.WriteFile(filepath.Join(targetApp, "Contents/MacOS/XyHomeIP"), []byte("ui-daemon-v1.0.6"), 0o755)
+	}
+
+	zip920, sha920 := buildTestAppZip(t, "daemon-v9.2.0")
+	zip930, sha930 := buildTestAppZip(t, "daemon-v9.3.0")
+
+	assetNameFor := func(v string) string {
+		if runtime.GOOS == "windows" {
+			return "XyHomeIP-v" + v + "-windows-amd64.zip"
+		}
+		return "XyHomeIP-v" + v + "-macos-arm64.zip"
+	}
+
+	var ghSrvURL string
+	ghSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/Xy718/XyHomeIP/releases":
+			// Simulate anonymous 403 rate limit on shared proxy IP AND 401 when an expired local gh token is retried.
+			if r.Header.Get("Authorization") != "" {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"message":"Bad credentials"}`))
+				return
+			}
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"message":"API rate limit exceeded"}`))
+			return
+		case "/Xy718/XyHomeIP/releases.atom":
+			w.Header().Set("Content-Type", "application/atom+xml")
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v9.3.0</id>
+    <updated>2027-01-01T10:30:00Z</updated>
+    <link rel="alternate" type="text/html" href="`+ghSrvURL+`/Xy718/XyHomeIP/releases/tag/v9.3.0"/>
+    <title>XyHomeIP v9.3.0</title>
+    <content type="html">&lt;p&gt;Atom release 9.3.0&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v9.2.0</id>
+    <updated>2027-01-01T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="`+ghSrvURL+`/Xy718/XyHomeIP/releases/tag/v9.2.0"/>
+    <title>XyHomeIP v9.2.0</title>
+    <content type="html">&lt;p&gt;Atom release 9.2.0&lt;/p&gt;</content>
+  </entry>
+</feed>`)
+			return
+		case "/Xy718/XyHomeIP/releases/download/v9.2.0/SHA256SUMS.txt":
+			_, _ = io.WriteString(w, sha920+"  "+assetNameFor("9.2.0")+"\n")
+			return
+		case "/Xy718/XyHomeIP/releases/download/v9.2.0/" + assetNameFor("9.2.0"):
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(zip920)
+			return
+		case "/Xy718/XyHomeIP/releases/download/v9.3.0/SHA256SUMS.txt":
+			_, _ = io.WriteString(w, sha930+"  "+assetNameFor("9.3.0")+"\n")
+			return
+		case "/Xy718/XyHomeIP/releases/download/v9.3.0/" + assetNameFor("9.3.0"):
+			w.Header().Set("Content-Type", "application/zip")
+			_, _ = w.Write(zip930)
+			return
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ghSrv.Close()
+	ghSrvURL = ghSrv.URL
+
+	store, err := model.NewStore(filepath.Join(tmpDir, "cfg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(store, "", tmpDir)
+	defer srv.Shutdown()
+	srv.Updater().ConfigureForTest(ghSrv.URL, targetApp)
+	srv.Updater().SetCurrentVersionForTest("1.0.6")
+
+	if runtime.GOOS != "windows" {
+		// Also attach a mock gh binary returning an expired token so 403 -> 401 -> Atom fallback is exercised end-to-end.
+		expiredGH := filepath.Join(tmpDir, "gh-expired")
+		if wErr := os.WriteFile(expiredGH, []byte("#!/bin/sh\nif [ \"$1\" = \"auth\" ] && [ \"$2\" = \"token\" ]; then\n  printf \"gho_expired_token\"\n  exit 0\nfi\nexit 1\n"), 0o755); wErr != nil {
+			t.Fatal(wErr)
+		}
+		srv.Updater().SetGHBinaryForTest(expiredGH)
+	}
+
+	apiSrv := httptest.NewServer(srv.Handler())
+	defer apiSrv.Close()
+
+	call := func(method, path, body string) (int, []byte) {
+		t.Helper()
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		req, _ := http.NewRequest(method, apiSrv.URL+path, rdr)
+		req.Header.Set("X-XyHomeIP-Token", store.Token())
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b
+	}
+
+	// 1. CheckForUpdates falls back to releases.atom (BrowserDownloadURL populated, API URL empty).
+	code, raw := call(http.MethodPost, "/api/update/check", `{}`)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200 from /api/update/check via Atom fallback, got %d: %s", code, string(raw))
+	}
+	var st UpdateStatus
+	if uErr := json.Unmarshal(raw, &st); uErr != nil {
+		t.Fatal(uErr)
+	}
+	if !st.HasUpdate || st.LatestVersion != "9.3.0" || st.BehindCount != 2 || st.Error != "" {
+		t.Fatalf("unexpected Atom fallback check status: %+v", st)
+	}
+
+	// 2. Apply explicit target_version (same request sent by UI "更新至 vX.Y.Z" button) using BrowserDownloadURL-only Atom entry.
+	codeTarget, rawTarget := call(http.MethodPost, "/api/update/apply", `{"target_version":"9.2.0"}`)
+	if codeTarget != http.StatusOK {
+		t.Fatalf("expected 200 applying target_version=9.2.0 from Atom fallback, got %d: %s", codeTarget, string(rawTarget))
+	}
+	got920, err := os.ReadFile(filepath.Join(targetApp, daemonRelPath))
+	if err != nil || string(got920) != "daemon-v9.2.0" {
+		t.Fatalf("expected daemon-v9.2.0 installed via Atom BrowserDownloadURL, got %q (err=%v)", string(got920), err)
+	}
+
+	// 3. Re-check and apply default latest version (empty target_version) using BrowserDownloadURL-only Atom entry.
+	srv.Updater().SetCurrentVersionForTest("9.2.0")
+	if cCode, cRaw := call(http.MethodPost, "/api/update/check", `{}`); cCode != http.StatusOK {
+		t.Fatalf("second Atom check failed: %d %s", cCode, string(cRaw))
+	}
+	codeLatest, rawLatest := call(http.MethodPost, "/api/update/apply", `{}`)
+	if codeLatest != http.StatusOK {
+		t.Fatalf("expected 200 applying default latest version from Atom fallback, got %d: %s", codeLatest, string(rawLatest))
+	}
+	got930, err := os.ReadFile(filepath.Join(targetApp, daemonRelPath))
+	if err != nil || string(got930) != "daemon-v9.3.0" {
+		t.Fatalf("expected daemon-v9.3.0 installed via Atom BrowserDownloadURL, got %q (err=%v)", string(got930), err)
+	}
+}

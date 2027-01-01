@@ -259,6 +259,10 @@ func effectiveUpdateRepo(cfg model.AppConfig) string {
 	return repo
 }
 
+func hasDownloadableAssetURL(a ghReleaseAsset) bool {
+	return strings.TrimSpace(a.BrowserDownloadURL) != "" || strings.TrimSpace(a.URL) != ""
+}
+
 func selectAssetDownloadTarget(a ghReleaseAsset, fallbackToken string) (urlStr, tok, accept string) {
 	if bURL := strings.TrimSpace(a.BrowserDownloadURL); bURL != "" {
 		return bURL, "", ""
@@ -932,6 +936,7 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (UpdateStatus, error) {
 		u.mu.Unlock()
 		return u.Snapshot(), err
 	}
+	initialStatus := resp.StatusCode
 	if resp.StatusCode == http.StatusUnauthorized ||
 		resp.StatusCode == http.StatusForbidden ||
 		resp.StatusCode == http.StatusTooManyRequests ||
@@ -947,9 +952,13 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (UpdateStatus, error) {
 	defer resp.Body.Close()
 
 	var releases []ghReleaseItem
-	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		// Shared proxy egress IP hit api.github.com's 60 req/hr anonymous quota and no local gh token is present:
-		// fall back to github.com/<repo>/releases.atom + direct CDN download links (zero REST API quota limit!).
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests ||
+		((initialStatus == http.StatusForbidden || initialStatus == http.StatusTooManyRequests) && resp.StatusCode == http.StatusUnauthorized) {
+		// Shared proxy egress IP hit api.github.com's 60 req/hr anonymous quota and no valid local gh token is present
+		// (or local gh token is expired and returned 401): fall back to github.com/<repo>/releases.atom + direct CDN download links!
+		if authSrc == "gh_cli" && resp.StatusCode == http.StatusUnauthorized {
+			u.InvalidateGHCache()
+		}
 		if atomItems, atomErr := u.fetchPublicReleasesViaAtomFeed(ctx, cfg, baseURL, repo); atomErr == nil && len(atomItems) > 0 {
 			releases = atomItems
 			authSrc = "public_atom"
@@ -1205,7 +1214,7 @@ func (u *Updater) StartApplyUpdateVersion(targetVersion string) error {
 		u.mu.Unlock()
 		return errors.New("更新任务正在进行中")
 	}
-	needCheck := len(u.releases) == 0 || (targetVersion == "" && (!u.status.HasUpdate || u.zipAsset.URL == ""))
+	needCheck := len(u.releases) == 0 || (targetVersion == "" && (!u.status.HasUpdate || !hasDownloadableAssetURL(u.zipAsset)))
 	u.mu.Unlock()
 
 	if needCheck {
@@ -1233,7 +1242,7 @@ func (u *Updater) StartApplyUpdateVersion(targetVersion string) error {
 	var chosenVerStr string
 
 	if targetVersion == "" {
-		if !u.status.HasUpdate || u.zipAsset.URL == "" {
+		if !u.status.HasUpdate || !hasDownloadableAssetURL(u.zipAsset) {
 			u.mu.Unlock()
 			return errors.New("当前已是最新版本，无需更新")
 		}
@@ -1261,7 +1270,7 @@ func (u *Updater) StartApplyUpdateVersion(targetVersion string) error {
 				break
 			}
 		}
-		if !found || chosenZip.URL == "" {
+		if !found || !hasDownloadableAssetURL(chosenZip) {
 			u.mu.Unlock()
 			return fmt.Errorf("未找到适用于当前系统的 v%s 正式版安装包", cleanWant)
 		}

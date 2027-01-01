@@ -118,7 +118,7 @@ func TestPrivilegeCtlLaunchDaemonPlistIncludesNumberOfFilesLimit(t *testing.T) {
 }
 
 func TestParseOutboundErrorIgnoresLocalTooManyOpenFiles(t *testing.T) {
-	fdLine := `2027-01-01T08:08:58.153165Z ERROR outbound/vless[cnode-6b10f9ad8dad]: dial failed: using outbound/vless[cnode-6b10f9ad8dad]: Too many open files (os error 24)`
+	fdLine := `2027-01-01T08:08:58.153165Z ERROR outbound/vless[cnode-mock00000001]: dial failed: using outbound/vless[cnode-mock00000001]: Too many open files (os error 24)`
 	if ev, ok := ParseSingBoxOutboundErrorLine(fdLine); ok {
 		t.Fatalf("expected local Too many open files error to be ignored for node quarantine, got %+v", ev)
 	}
