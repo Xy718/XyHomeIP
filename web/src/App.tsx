@@ -113,6 +113,7 @@ declare global {
   interface Window {
     __XYHOMEIP_TOKEN__?: string;
     __XYHOMEIP_WIN_SHELL__?: boolean;
+    __XYHOMEIP_IOS_SHELL__?: boolean;
     __onWinMaximized?: (maximized: boolean) => void;
     __onPickedApp?: (path: string, name: string) => void;
     __onPrivilegeResult?: (ok: boolean, msg: string, newToken?: string) => void;
@@ -296,7 +297,7 @@ async function api<T = unknown>(path: string, method = "GET", body?: unknown): P
   const res = await fetch(path, opts);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `请求失败 (${res.status})`);
+    throw new Error((data as { error?: string }).error || `请求失败: HTTP ${res.status}`);
   }
   return data as T;
 }
@@ -329,15 +330,15 @@ function formatCountryAndColoText(country?: string, colo?: string): string {
   if (!rawColo) return zhCountry;
   const zhCity = coloCodeToZhCity(rawColo);
   if (!zhCountry) {
-    return zhCity ? `${zhCity} (${rawColo})` : rawColo;
+    return zhCity ? `${zhCity} / ${rawColo}` : rawColo;
   }
   if (!zhCity) {
     return `${zhCountry} / ${rawColo}`;
   }
   if (zhCity === zhCountry) {
-    return `${zhCountry} (${rawColo})`;
+    return `${zhCountry} / ${rawColo}`;
   }
-  return `${zhCountry} / ${zhCity} (${rawColo})`;
+  return `${zhCountry} / ${zhCity} / ${rawColo}`;
 }
 
 function proxyOptionLabel(p: ResidentialProxy): string {
@@ -352,7 +353,7 @@ function proxyOptionLabel(p: ResidentialProxy): string {
     : locText
       ? `${locText}, ${p.last_exit_ip}`
       : p.last_exit_ip;
-  return flag ? `${flag} ${p.name} (${detail})` : `${p.name} (${detail})`;
+  return flag ? `${flag} ${p.name} — ${detail}` : `${p.name} — ${detail}`;
 }
 
 function rulePlaceholder(t: ClashRuleType): string {
@@ -417,7 +418,9 @@ function AppIconBadge({ path, size = "sm" }: { path?: string; size?: "sm" | "xs"
       </span>
     );
   }
-  const hasNativeAppIcon = Boolean(window.webkit?.messageHandlers?.nativeBridge);
+  const hasNativeAppIcon = Boolean(
+    window.webkit?.messageHandlers?.nativeBridge && !window.__XYHOMEIP_IOS_SHELL__
+  );
   const iconSrc = hasNativeAppIcon
     ? `appicon://icon?path=${encodeURIComponent(path)}`
     : `/api/appicon?path=${encodeURIComponent(path)}&token=${encodeURIComponent(getToken())}`;
@@ -751,7 +754,49 @@ function ReleaseNotesView({ markdown }: { markdown: string }) {
     );
   }
 
-  return <div className="space-y-1.5 text-[11.5px]">{blocks}</div>;
+  return (
+    <div data-markdown-notes="true" className="space-y-1.5 text-[11.5px]">
+      {blocks}
+    </div>
+  );
+}
+
+function BrandLogoIcon({ uid }: { uid: string }) {
+  const bgId = `brandBg-${uid}`;
+  const archId = `brandArch-${uid}`;
+  return (
+    <svg viewBox="0 0 56 56" className="h-full w-full">
+      <defs>
+        <linearGradient id={bgId} x1="0.1" y1="0.05" x2="0.9" y2="0.95">
+          <stop offset="0%" stopColor="#3730A3" />
+          <stop offset="50%" stopColor="#1D4ED8" />
+          <stop offset="100%" stopColor="#0284C7" />
+        </linearGradient>
+        <linearGradient id={archId} x1="0.5" y1="0" x2="0.5" y2="1">
+          <stop offset="0%" stopColor="#FFFFFF" />
+          <stop offset="100%" stopColor="#BAE6FD" />
+        </linearGradient>
+      </defs>
+      <rect width="56" height="56" rx="12.5" fill={`url(#${bgId})`} />
+      <path
+        d="M15.5 41.2V28.8a5.6 5.6 0 0 1 1.8-4.1l8.7-8.2a3 3 0 0 1 4 0l8.7 8.2a5.6 5.6 0 0 1 1.8 4.1v12.4"
+        fill="none"
+        stroke={`url(#${archId})`}
+        strokeWidth="5.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M22.2 34.2 28 28.2l5.8 6"
+        fill="none"
+        stroke="#7DD3FC"
+        strokeWidth="4.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="28" cy="40.8" r="2.8" fill="#FFFFFF" />
+    </svg>
+  );
 }
 
 export default function App() {
@@ -1237,7 +1282,7 @@ export default function App() {
           setSeriesAppPicker((prev) => prev || apps[0].path);
         }
         if (!silent) {
-          showMsg(`已刷新本机应用列表（共检测到 ${apps.length} 个应用）`, "success");
+          showMsg(`已刷新本机应用列表，共检测到 ${apps.length} 个应用`, "success");
         }
       } catch (e) {
         if (!silent) {
@@ -1746,12 +1791,20 @@ export default function App() {
     return monitorData.connections.some((c) => c.id === selectedConnId);
   }, [monitorData, selectedConnId]);
 
-  const hasMacNativeShell = Boolean(window.webkit?.messageHandlers?.nativeBridge);
+  const hasIOSNativeShell = Boolean(window.__XYHOMEIP_IOS_SHELL__);
+  const isIOS = hasIOSNativeShell || status?.platform === "ios";
+  const hasMacNativeShell = Boolean(window.webkit?.messageHandlers?.nativeBridge && !isIOS);
   const hasWinNativeShell = Boolean(window.__XYHOMEIP_WIN_SHELL__ && window.chrome?.webview);
   const isWindows =
-    hasWinNativeShell ||
-    status?.platform === "windows" ||
-    (!hasMacNativeShell && typeof navigator !== "undefined" && /Win/i.test(navigator.userAgent));
+    !isIOS &&
+    (hasWinNativeShell ||
+      status?.platform === "windows" ||
+      (!hasMacNativeShell && typeof navigator !== "undefined" && /Win/i.test(navigator.userAgent)));
+
+  const availableClashRuleTypes = useMemo(
+    () => (isIOS ? CLASH_RULE_TYPES.filter((rt) => rt !== "PROCESS-NAME") : CLASH_RULE_TYPES),
+    [isIOS]
+  );
 
   useEffect(() => {
     document.documentElement.classList.toggle("is-windows", isWindows);
@@ -1852,8 +1905,8 @@ export default function App() {
       if (r && !silentSwitchMsg) {
         showMsg(
           r.switched
-            ? `智能优选已切换至 ${r.node_name} (${r.latency_ms}ms)`
-            : `当前已是最佳可用节点 ${r.node_name} (${r.latency_ms}ms)`
+            ? `智能优选已切换至 ${r.node_name}，延迟 ${r.latency_ms}ms`
+            : `当前已是最佳可用节点 ${r.node_name}，延迟 ${r.latency_ms}ms`
         );
       }
     } catch (e) {
@@ -1904,7 +1957,7 @@ export default function App() {
       await loadInit();
       showMsg(
         res.subscription?.name
-          ? `已导入并切换至「${res.subscription.name}」（${res.added_count} 个节点）`
+          ? `已导入并切换至「${res.subscription.name}」，共 ${res.added_count} 个节点`
           : `已导入 ${res.added_count} 个节点`,
         "success"
       );
@@ -1923,7 +1976,7 @@ export default function App() {
       setClashRegion("all");
       setClashQuery("");
       await loadInit();
-      showMsg(`已切换至订阅「${sub.name}」（${sub.node_count} 个节点）`, "success");
+      showMsg(`已切换至订阅「${sub.name}」，共 ${sub.node_count} 个节点`, "success");
     } catch (e) {
       showMsg(e instanceof Error ? e.message : "切换订阅失败", "destructive");
     } finally {
@@ -2029,7 +2082,7 @@ export default function App() {
       setRuleEditorOpen(false);
       await refreshClashRulesAndStatus();
       showMsg(
-        nextList.length > 0 ? `已保存大陆域名兜底列表 (${nextList.length} 条)` : "已清空大陆域名兜底列表",
+        nextList.length > 0 ? `已保存大陆域名兜底列表，共 ${nextList.length} 条` : "已清空大陆域名兜底列表",
         "success"
       );
     } catch (err) {
@@ -2051,7 +2104,7 @@ export default function App() {
       setCnDomainsDraft(nextList.join("\n"));
       if (res.rules) setMergedRules(res.rules);
       await refreshClashRulesAndStatus();
-      showMsg(`已恢复默认大陆域名列表 (${nextList.length} 条)`, "success");
+      showMsg(`已恢复默认大陆域名列表，共 ${nextList.length} 条`, "success");
     } catch (err) {
       showMsg(err instanceof Error ? err.message : "恢复默认失败", "destructive");
     } finally {
@@ -2240,7 +2293,33 @@ export default function App() {
         }
       }
     };
-    if (window.webkit?.messageHandlers?.nativeBridge) {
+    if (isIOS) {
+      setPendingTun();
+      setPrivPending(true);
+      void (async () => {
+        try {
+          const res = await api<{ ok: boolean; privileged?: boolean }>("/api/privilege", "POST", {
+            enable: wantEnable,
+          });
+          if (wantEnable && opts?.enableTunAfter && res.privileged !== false) {
+            try {
+              window.sessionStorage.removeItem(PENDING_TUN_AFTER_AUTH_KEY);
+            } catch {
+              // ignore
+            }
+            await api("/api/toggle", "POST", { tun_enabled: true });
+          }
+          await refreshStatus();
+          showMsg(wantEnable ? "VPN 隧道权限已就绪" : "已关闭 VPN 隧道接管", "success");
+        } catch (e) {
+          showMsg(e instanceof Error ? e.message : "申请 VPN 隧道权限失败", "destructive");
+        } finally {
+          setPrivPending(false);
+        }
+      })();
+      return true;
+    }
+    if (hasMacNativeShell && window.webkit?.messageHandlers?.nativeBridge) {
       setPendingTun();
       setPrivPending(true);
       window.webkit.messageHandlers.nativeBridge.postMessage({
@@ -2701,7 +2780,7 @@ export default function App() {
       if (r.success) {
         const ispPart = [r.asn, r.isp].filter(Boolean).join(" ");
         showMsg(
-          `${r.summary || "体检完成"}${ispPart ? ` (${ispPart})` : ""}`,
+          `${r.summary || "体检完成"}${ispPart ? ` — ${ispPart}` : ""}`,
           r.purity_grade === "risk" ? "warning" : "success"
         );
       } else {
@@ -2752,7 +2831,7 @@ export default function App() {
         const loc = formatCountryAndColoText(r.country, r.colo);
         const locBadge = [flag, loc].filter(Boolean).join(" ");
         showMsg(
-          `出口 IP ${r.exit_ip}${locBadge ? ` (${locBadge})` : ""}，延迟 ${r.latency_ms}ms`,
+          `出口 IP ${r.exit_ip}${locBadge ? ` / ${locBadge}` : ""}，延迟 ${r.latency_ms}ms`,
           "success"
         );
       } else {
@@ -2884,6 +2963,10 @@ export default function App() {
   };
 
   const handleApplyUpdate = async (targetVer?: string) => {
+    if (isIOS) {
+      openExternalURL(`https://github.com/${updateInfo?.repo || "Xy718/XyHomeIP"}/releases`);
+      return;
+    }
     setApplyingUpdate(true);
     updatePollRef.current.invalidateInFlight();
     try {
@@ -2990,7 +3073,7 @@ export default function App() {
       } else {
         showMsg(
           isWindows
-            ? "已清理运行缓存（占用中的界面缓存将在下次启动时自动清空）"
+            ? "已清理运行缓存，占用中的界面缓存将在下次启动时自动清空"
             : "本地缓存已清理干净",
           "success"
         );
@@ -3308,7 +3391,7 @@ export default function App() {
       await api("/api/settings", "POST", { auto_start: next });
       await refreshStatus();
       showMsg(
-        next ? "已开启开机自动启动（登录系统时静默启动后台与托盘）" : "已关闭开机自动启动",
+        next ? "已开启开机自动启动，登录系统时静默启动后台与托盘" : "已关闭开机自动启动",
         "success"
       );
     } catch (e) {
@@ -3388,7 +3471,7 @@ export default function App() {
       const first = res.results?.[0];
       if (first) {
         showMsg(
-          `智能优选完成：${first.node_name}（双跳 ${first.latency_ms} ms）`,
+          `智能优选完成：${first.node_name}，双跳 ${first.latency_ms} ms`,
           "success"
         );
       } else if (!silentSwitchMsg) {
@@ -3421,7 +3504,7 @@ export default function App() {
       });
       await refreshStatus();
       if (mode === "auto") {
-        showMsg(`已开启智能优选前置（每 ${autoTransitIntervalMin} 分钟巡检），正在实测双跳最低延迟...`, "success");
+        showMsg(`已开启智能优选前置，每 ${autoTransitIntervalMin} 分钟巡检，正在实测双跳最低延迟...`, "success");
         void handleOptimizeAutoTransit(true);
       } else {
         showMsg(
@@ -3605,14 +3688,125 @@ export default function App() {
 
   return (
     <div
-      className={`flex h-screen w-screen overflow-hidden bg-background text-foreground select-none ${
+      className={`flex h-dvh w-screen flex-col md:flex-row overflow-hidden bg-background text-foreground select-none ${
         hasWinNativeShell && !winMaximized ? "border-t border-border/70" : ""
       }`}
     >
+      {/* Mobile Compact Brand & Quick Routing Strip (< 768px) */}
+      <div className="flex md:hidden shrink-0 items-center justify-between gap-2 border-b bg-muted/30 dark:bg-zinc-950/75 px-3.5 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-[6px] shadow-sm">
+            <BrandLogoIcon uid="mob" />
+          </div>
+          <span className="text-xs font-semibold tracking-tight">XyHomeIP</span>
+          <button
+            type="button"
+            onClick={openUpdateDialog}
+            className="inline-flex shrink-0 items-center rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+          >
+            v{status?.version || "1.0.0"}
+          </button>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {(() => {
+            const clashOn = Boolean(clash?.enabled && clashNodes.length > 0);
+            const resOn = Boolean(status?.config.enabled);
+            const tunOn = Boolean(
+              status?.privileged && status?.config.tun_enabled && tunWarnings.length === 0
+            );
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (clashNodes.length === 0) {
+                      setActiveNav("clash");
+                      setSubDialogOpen(true);
+                    } else {
+                      void handleToggleClashEnabled(!clash?.enabled);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    clashOn
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : "bg-background text-muted-foreground"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      clashOn ? "bg-emerald-500" : "bg-zinc-400/60"
+                    }`}
+                  />
+                  <span>代理</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleMaster(!resOn)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                    resOn
+                      ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                      : "bg-background text-muted-foreground"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      resOn ? "bg-emerald-500" : "bg-zinc-400/60"
+                    }`}
+                  />
+                  <span>家宽</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={privPending || togglingTun}
+                  onClick={() => void handleToggleTun(!tunOn)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-60 ${
+                    tunOn
+                      ? "border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-400"
+                      : "bg-background text-muted-foreground"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      tunOn ? "bg-sky-500" : "bg-zinc-400/60"
+                    }`}
+                  />
+                  <span>{isIOS ? "VPN" : "TUN"}</span>
+                </button>
+              </>
+            );
+          })()}
+
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="h-7 w-7"
+            aria-label="切换主题"
+            onClick={(e) =>
+              selectThemeMode(
+                themeMode === "dark" ? "light" : themeMode === "light" ? "system" : "dark",
+                e.currentTarget
+              )
+            }
+          >
+            {themeMode === "light" ? (
+              <Sun className="h-3.5 w-3.5" />
+            ) : themeMode === "dark" ? (
+              <Moon className="h-3.5 w-3.5" />
+            ) : (
+              <Monitor className="h-3.5 w-3.5" />
+            )}
+          </Button>
+        </div>
+      </div>
+
       {/* Left Sidebar */}
       <aside
         data-drag-region="true"
-        className="flex w-[224px] shrink-0 flex-col border-r bg-muted/35 dark:bg-zinc-950/70"
+        className="hidden md:flex w-[224px] shrink-0 flex-col border-r bg-muted/35 dark:bg-zinc-950/70"
       >
         {/* Traffic-light clearance + Brand */}
         <div
@@ -3622,37 +3816,7 @@ export default function App() {
           }`}
         >
           <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-[7px] shadow-sm">
-            <svg viewBox="0 0 56 56" className="h-full w-full">
-              <defs>
-                <linearGradient id="brandBgC6" x1="0.1" y1="0.05" x2="0.9" y2="0.95">
-                  <stop offset="0%" stopColor="#3730A3" />
-                  <stop offset="50%" stopColor="#1D4ED8" />
-                  <stop offset="100%" stopColor="#0284C7" />
-                </linearGradient>
-                <linearGradient id="brandArchC6" x1="0.5" y1="0" x2="0.5" y2="1">
-                  <stop offset="0%" stopColor="#FFFFFF" />
-                  <stop offset="100%" stopColor="#BAE6FD" />
-                </linearGradient>
-              </defs>
-              <rect width="56" height="56" rx="12.5" fill="url(#brandBgC6)" />
-              <path
-                d="M15.5 41.2V28.8a5.6 5.6 0 0 1 1.8-4.1l8.7-8.2a3 3 0 0 1 4 0l8.7 8.2a5.6 5.6 0 0 1 1.8 4.1v12.4"
-                fill="none"
-                stroke="url(#brandArchC6)"
-                strokeWidth="5.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <path
-                d="M22.2 34.2 28 28.2l5.8 6"
-                fill="none"
-                stroke="#7DD3FC"
-                strokeWidth="4.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="28" cy="40.8" r="2.8" fill="#FFFFFF" />
-            </svg>
+            <BrandLogoIcon uid="desk" />
           </div>
           <div className="flex min-w-0 items-center gap-1.5">
             <span className="text-sm font-semibold tracking-tight">XyHomeIP</span>
@@ -4062,8 +4226,8 @@ export default function App() {
             <div className="px-1 text-[10px] font-medium text-muted-foreground/85">流量接管</div>
             <Card className="shadow-none">
               <CardContent className="p-2.5 divide-y divide-border">
-                {/* Inbound 1: OS System Proxy */}
-                {(() => {
+                {/* Inbound 1: OS System Proxy (Desktop Only) */}
+                {!isIOS && (() => {
                   const sysProxyWant = clash?.set_system_proxy ?? true;
                   const sysProxyActive = Boolean(sysProxyWant && status?.system_proxy_managed);
                   const sysPort = status?.system_proxy_port || status?.config.dispatcher_port || 22900;
@@ -4114,7 +4278,7 @@ export default function App() {
                   );
                 })()}
 
-                {/* Inbound 2: TUN Virtual Adapter */}
+                {/* Inbound 2: TUN Virtual Adapter / iOS VPN Tunnel */}
                 {(() => {
                   const hasTunWarn = tunWarnings.length > 0;
                   const tunChecked = Boolean(
@@ -4123,10 +4287,11 @@ export default function App() {
                   const tunHoverDesc = hasTunWarn
                     ? tunWarnings.map((w) => w.message).join("\n")
                     : undefined;
+                  const tunTitle = isIOS ? "全局 VPN 隧道" : "TUN 网卡";
                   return (
                     <div
-                      className="space-y-0.5 pt-2"
-                      data-tip={hasTunWarn ? "TUN 虚拟网卡启动失败" : undefined}
+                      className={`space-y-0.5 ${isIOS ? "" : "pt-2"}`}
+                      data-tip={hasTunWarn ? (isIOS ? "VPN 隧道启动失败" : "TUN 虚拟网卡启动失败") : undefined}
                       data-tip-desc={tunHoverDesc || undefined}
                       data-tip-side={hasTunWarn ? "top" : undefined}
                     >
@@ -4147,14 +4312,14 @@ export default function App() {
                                       : "bg-zinc-400/50"
                             }`}
                           />
-                          <span className="text-xs font-semibold truncate">TUN 网卡</span>
+                          <span className="text-xs font-semibold truncate">{tunTitle}</span>
                         </div>
                         <span data-no-tip="true" className="inline-flex shrink-0">
                           <Switch
                             checked={tunChecked}
                             disabled={privPending || togglingTun}
                             onCheckedChange={handleToggleTun}
-                            aria-label="TUN 网卡"
+                            aria-label={tunTitle}
                           />
                         </span>
                       </div>
@@ -4174,9 +4339,11 @@ export default function App() {
                             ? "关闭中..."
                             : "启动中..."
                           : !status?.privileged
-                            ? isWindows
-                              ? "需管理员权限"
-                              : "需系统授权"
+                            ? isIOS
+                              ? "需授权 VPN 配置"
+                              : isWindows
+                                ? "需管理员权限"
+                                : "需系统授权"
                             : !tunChecked
                               ? hasTunWarn
                                 ? "启动失败"
@@ -4214,12 +4381,16 @@ export default function App() {
                   ? "提权中..."
                   : "授权中..."
                 : status?.privileged
-                  ? isWindows
-                    ? "管理员模式"
-                    : "已授权"
-                  : isWindows
-                    ? "启用管理员"
-                    : "开启授权"}
+                  ? isIOS
+                    ? "VPN 已就绪"
+                    : isWindows
+                      ? "管理员模式"
+                      : "已授权"
+                  : isIOS
+                    ? "授权 VPN 隧道"
+                    : isWindows
+                      ? "启用管理员"
+                      : "开启授权"}
             </Button>
             <div ref={themeMenuWrapRef} className="relative shrink-0">
               {themeMenuOpen && (
@@ -4298,8 +4469,8 @@ export default function App() {
         {/* Top Workspace Header */}
         <header
           data-drag-region="true"
-          className={`flex shrink-0 items-center justify-between gap-3 border-b px-6 ${
-            hasWinNativeShell ? "h-12" : "h-14 pt-1"
+          className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 md:px-6 ${
+            hasWinNativeShell ? "min-h-12 py-1.5 md:py-0 md:h-12" : "min-h-12 py-1.5 md:py-0 md:h-14 md:pt-1"
           }`}
         >
           <div className="flex min-w-0 items-center gap-3">
@@ -4370,15 +4541,18 @@ export default function App() {
                       {optimizingTransit
                         ? "优选测速中..."
                         : primaryAutoTransitProxy?.auto_transit_node_name
-                          ? `优选前置: ${primaryAutoTransitProxy.auto_transit_node_name}${
-                              primaryAutoTransitProxy.auto_transit_latency_ms
-                                ? ` (${primaryAutoTransitProxy.auto_transit_latency_ms}ms)`
-                                : ""
-                            }`
+                          ? `优选前置: ${primaryAutoTransitProxy.auto_transit_node_name}`
                           : clashNodes.length > 0
                             ? `智能前置: ${activeClashDisplay}`
                             : "智能前置: 待导入订阅"}
                     </span>
+                    {!optimizingTransit &&
+                    primaryAutoTransitProxy?.auto_transit_node_name &&
+                    primaryAutoTransitProxy.auto_transit_latency_ms ? (
+                      <code className="shrink-0 rounded bg-emerald-500/15 px-1 py-0 font-mono text-[9.5px] tabular-nums">
+                        {primaryAutoTransitProxy.auto_transit_latency_ms}ms
+                      </code>
+                    ) : null}
                     <RefreshCw
                       className={`h-2.5 w-2.5 shrink-0 opacity-75 ${optimizingTransit ? "animate-spin" : ""}`}
                     />
@@ -4397,11 +4571,16 @@ export default function App() {
                     />
                     <span className="truncate">
                       {globalTransitMode === "direct"
-                        ? `前置: 网卡直连 (${env?.physical_interface || (isWindows ? "Ethernet" : "en0")})`
+                        ? "前置: 网卡直连"
                         : clashNodes.length > 0
                           ? `前置: ${activeClashDisplay}`
                           : "前置: 直连"}
                     </span>
+                    {globalTransitMode === "direct" && (
+                      <code className="shrink-0 rounded bg-muted px-1 py-0 font-mono text-[9.5px] text-foreground/80">
+                        {env?.physical_interface || (isWindows ? "Ethernet" : "en0")}
+                      </code>
+                    )}
                   </Badge>
                 )}
               </>
@@ -4427,7 +4606,7 @@ export default function App() {
 
           <div
             data-no-drag="true"
-            className="flex shrink-0 items-center gap-2"
+            className="flex flex-wrap items-center gap-1.5 md:gap-2"
           >
             {(activeNav === "clash" || activeNav === "rules") && (
               <div className="flex items-center gap-1.5">
@@ -4485,7 +4664,10 @@ export default function App() {
               <>
                 <Button size="sm" variant="outline" onClick={() => openRuleEditorDialog("cn")}>
                   <Pencil className="h-3.5 w-3.5" />
-                  大陆域名 ({cnDomains.length})
+                  <span>大陆域名</span>
+                  <span className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] text-muted-foreground tabular-nums">
+                    {cnDomains.length}
+                  </span>
                 </Button>
                 <Button size="sm" onClick={() => openRuleEditorDialog("visual")}>
                   <Pencil className="h-3.5 w-3.5" />
@@ -4768,7 +4950,7 @@ export default function App() {
         )}
 
         {/* Active View Content */}
-        <div className="flex-1 overflow-y-auto px-6 py-4">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 py-3 md:px-6 md:py-4">
           {/* VIEW 1: CLASH PROXY */}
           {activeNav === "clash" && (
             <div className="space-y-4">
@@ -5122,32 +5304,34 @@ export default function App() {
                             void handleRunRouteSimulate();
                           }
                         }}
-                        placeholder="输入域名、URL 或 IP 查看完整分流链路（如 claude.ai、douyin.com、8.8.8.8）"
+                        placeholder="输入域名、URL 或 IP 查看完整分流链路，如 claude.ai、douyin.com、8.8.8.8"
                         className="h-8 font-mono text-xs"
                       />
                     </div>
-                    <Select value={simAppPath} onValueChange={setSimAppPath}>
-                      <SelectTrigger className="h-8 w-[176px] text-xs shrink-0">
-                        <SelectValue placeholder="客户端范围" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="__any__" className="text-xs">
-                          任意客户端 / 浏览器
-                        </SelectItem>
-                        {bypassApps.map((ba) => (
-                          <SelectItem key={`bp:${ba.app_path}`} value={ba.app_path} className="text-xs">
-                            {ba.app_name} (强制直连)
+                    {!isIOS && (
+                      <Select value={simAppPath} onValueChange={setSimAppPath}>
+                        <SelectTrigger className="h-8 w-[176px] text-xs shrink-0">
+                          <SelectValue placeholder="客户端范围" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="__any__" className="text-xs">
+                            任意客户端 / 浏览器
                           </SelectItem>
-                        ))}
-                        {installedApps
-                          .filter((a) => !bypassAppKeySet.has(normalizeBypassAppKey(a.path)))
-                          .map((a) => (
-                            <SelectItem key={a.path} value={a.path} className="text-xs">
-                              {a.name}
+                          {bypassApps.map((ba) => (
+                            <SelectItem key={`bp:${ba.app_path}`} value={ba.app_path} className="text-xs">
+                              {ba.app_name} — 强制直连
                             </SelectItem>
                           ))}
-                      </SelectContent>
-                    </Select>
+                          {installedApps
+                            .filter((a) => !bypassAppKeySet.has(normalizeBypassAppKey(a.path)))
+                            .map((a) => (
+                              <SelectItem key={a.path} value={a.path} className="text-xs">
+                                {a.name}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                     <Button
                       type="button"
                       size="sm"
@@ -5254,7 +5438,7 @@ export default function App() {
                   {(
                     [
                       ["all", "全部"],
-                      ["custom", `自定义 (${clashCustomRules.length})`],
+                      ["custom", "自定义"],
                       ["DIRECT", "DIRECT"],
                       ["PROXY", "PROXY"],
                       ["REJECT", "REJECT"],
@@ -5264,13 +5448,18 @@ export default function App() {
                       key={val}
                       type="button"
                       onClick={() => setRulesFilter(val)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                         rulesFilter === val
                           ? "bg-background text-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      {label}
+                      <span>{label}</span>
+                      {val === "custom" && (
+                        <span className="rounded bg-foreground/[0.08] px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                          {clashCustomRules.length}
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -5280,7 +5469,7 @@ export default function App() {
               <Card>
                 <CardContent className="p-0">
                   <div className="overflow-x-auto">
-                    <table className="w-full table-fixed text-left text-xs">
+                    <table className="w-full min-w-[520px] table-fixed text-left text-xs">
                       <thead className="bg-muted/60 text-[11px] text-muted-foreground">
                         <tr className="border-b">
                           <th className="w-12 px-3 py-2 font-medium">#</th>
@@ -5389,7 +5578,10 @@ export default function App() {
                         className="h-7 text-xs text-muted-foreground hover:text-foreground"
                         onClick={() => setDisplayLimit((prev) => prev + 250)}
                       >
-                        显示更多 (剩余 {filteredMergedRules.length - displayLimit} 条)
+                        <span>显示更多</span>
+                        <span className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                          剩余 {filteredMergedRules.length - displayLimit} 条
+                        </span>
                       </Button>
                     </div>
                   )}
@@ -5866,7 +6058,7 @@ export default function App() {
                     onClick={handleSyncAllSeriesPresets}
                     data-tip="同步补齐内置预设新增域名"
                     data-tip-desc={outdatedSeriesEntries
-                      .map((it) => `${it.series.name} (+${it.missing.length})`)
+                      .map((it) => `${it.series.name} +${it.missing.length}`)
                       .join(" / ")}
                     className="ml-auto h-6 border-amber-500/40 bg-amber-500/10 px-2.5 text-[11px] text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
                   >
@@ -5875,7 +6067,10 @@ export default function App() {
                     ) : (
                       <RefreshCw className="h-3 w-3" />
                     )}
-                    一键补齐预设 ({outdatedSeriesEntries.length} 个模板)
+                    <span>一键补齐预设</span>
+                    <span className="rounded bg-amber-500/20 px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                      {outdatedSeriesEntries.length}
+                    </span>
                   </Button>
                 )}
               </div>
@@ -5919,7 +6114,7 @@ export default function App() {
                                 {s.name}
                               </h3>
                               <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[10.5px]">
-                                {apps.length} 应用 / {domains.length} 域名
+                                {isIOS ? `${domains.length} 域名` : `${apps.length} 应用 / ${domains.length} 域名`}
                               </Badge>
                               {hits > 0 && (
                                 <Badge variant="success" className="shrink-0 px-1.5 py-0 text-[10.5px]">
@@ -6016,16 +6211,17 @@ export default function App() {
                               </div>
                             </div>
 
-                            <div className="flex items-start gap-2.5">
-                              <span className="w-14 shrink-0 pt-1 text-[11px] font-medium text-muted-foreground">
-                                关联应用
-                              </span>
+                            {!isIOS && (
+                              <div className="flex items-start gap-2.5">
+                                <span className="w-14 shrink-0 pt-1 text-[11px] font-medium text-muted-foreground">
+                                  关联应用
+                                </span>
                               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
                                 {apps.map((a) => (
                                   <div
                                     key={a.app_path}
                                     className="group inline-flex max-w-full items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2 py-0.5 text-[11px]"
-                                    data-tip={`${a.app_name} (已关联)`}
+                                    data-tip={`${a.app_name} — 已关联`}
                                     data-tip-desc={a.app_path}
                                   >
                                     <AppIconBadge path={a.app_path} size="xs" />
@@ -6067,7 +6263,7 @@ export default function App() {
                                     <div
                                       key={spec.key}
                                       className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-dashed border-amber-500/45 bg-amber-500/5 px-2 py-0.5 text-[11px]"
-                                      data-tip={`已自动识别本机 ${spec.name} (${spec.desc})`}
+                                      data-tip={`已自动识别本机 ${spec.name} — ${spec.desc}`}
                                       data-tip-desc={`识别路径: ${detected.path}`}
                                     >
                                       <AppIconBadge path={detected.path} size="xs" />
@@ -6107,7 +6303,7 @@ export default function App() {
                                     <div
                                       key={spec.key}
                                       className="inline-flex max-w-full items-center gap-1 rounded-md border border-dashed border-border/70 bg-muted/15 px-2 py-0.5 text-[11px] opacity-80 hover:opacity-100 transition-opacity"
-                                      data-tip={`${spec.name} (${spec.desc})`}
+                                      data-tip={`${spec.name} — ${spec.desc}`}
                                     >
                                       <AppWindow className="h-3 w-3 shrink-0 text-muted-foreground/60" />
                                       <span className="truncate text-muted-foreground">{spec.name}</span>
@@ -6142,6 +6338,7 @@ export default function App() {
                                 </button>
                               </div>
                             </div>
+                            )}
 
                             <div className="flex items-start gap-2.5">
                               <span className="w-14 shrink-0 pt-0.5 text-[11px] font-medium text-muted-foreground">
@@ -6238,7 +6435,7 @@ export default function App() {
                   return (
                     <Card key={p.id}>
                       <CardContent className="p-3.5 space-y-3">
-                        <div className="flex items-center justify-between gap-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2.5">
                           <div className="flex items-center gap-2.5 min-w-0">
                             <div
                               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40"
@@ -6327,7 +6524,7 @@ export default function App() {
                               size="sm"
                               variant="outline"
                               disabled={isAuditing || isTesting}
-                              data-tip="检测 ASN 运营商类型（真住宅 ISP / 机房托管）与远端 DNS 出口一致性"
+                              data-tip="检测 ASN 运营商类型：真住宅 ISP / 机房托管，并校验远端 DNS 出口一致性"
                               onClick={() => void handleAuditProxy(p.id)}
                             >
                               {isAuditing ? (
@@ -6347,7 +6544,7 @@ export default function App() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-[1.08fr_1.48fr_0.64fr_1fr] gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-[10.5px]">
+                        <div className="grid grid-cols-2 sm:grid-cols-[1.08fr_1.48fr_0.64fr_1fr] gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-[10.5px]">
                           <div className="min-w-0">
                             <div className="text-muted-foreground">出口 IP</div>
                             <div
@@ -6356,11 +6553,18 @@ export default function App() {
                               data-tip-overflow="true"
                             >
                               {p.last_error ? (
-                                <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                                <span className="inline-flex max-w-full items-center gap-1 text-rose-600 dark:text-rose-400">
                                   <ShieldAlert className="h-3 w-3 shrink-0" />
-                                  <span className="truncate">
-                                    {p.last_exit_ip ? `${p.last_exit_ip} (异常)` : "不可达"}
-                                  </span>
+                                  {p.last_exit_ip ? (
+                                    <>
+                                      <span className="truncate">{p.last_exit_ip}</span>
+                                      <span className="shrink-0 rounded bg-rose-500/15 px-1 py-0 font-sans text-[9.5px] font-medium">
+                                        异常
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="truncate">不可达</span>
+                                  )}
                                 </span>
                               ) : p.last_exit_ip ? (
                                 <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400">
@@ -6383,28 +6587,34 @@ export default function App() {
                                 rawColo ? (
                                   coloCity ? (
                                     coloCity === countryZh ? (
-                                      <span>
-                                        {countryZh}{" "}
-                                        <span className="font-mono text-muted-foreground">({rawColo})</span>
+                                      <span className="inline-flex items-center gap-1">
+                                        <span>{countryZh}</span>
+                                        <code className="rounded bg-muted px-1 py-0 font-mono text-[9.5px] text-muted-foreground">
+                                          {rawColo}
+                                        </code>
                                       </span>
                                     ) : (
-                                      <span>
-                                        {countryZh} / {coloCity}{" "}
-                                        <span className="font-mono text-muted-foreground">({rawColo})</span>
+                                      <span className="inline-flex items-center gap-1">
+                                        <span>{countryZh} / {coloCity}</span>
+                                        <code className="rounded bg-muted px-1 py-0 font-mono text-[9.5px] text-muted-foreground">
+                                          {rawColo}
+                                        </code>
                                       </span>
                                     )
                                   ) : (
-                                    <span>
-                                      {countryZh}{" "}
-                                      <span className="font-mono text-muted-foreground">/ {rawColo}</span>
+                                    <span className="inline-flex items-center gap-1">
+                                      <span>{countryZh}</span>
+                                      <code className="rounded bg-muted px-1 py-0 font-mono text-[9.5px] text-muted-foreground">
+                                        {rawColo}
+                                      </code>
                                     </span>
                                   )
                                 ) : (
-                                  <span>
-                                    {countryZh}{" "}
-                                    <span className="font-mono text-muted-foreground">
-                                      ({p.last_country.toUpperCase()})
-                                    </span>
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>{countryZh}</span>
+                                    <code className="rounded bg-muted px-1 py-0 font-mono text-[9.5px] text-muted-foreground">
+                                      {p.last_country.toUpperCase()}
+                                    </code>
                                   </span>
                                 )
                               ) : (
@@ -6453,6 +6663,7 @@ export default function App() {
               runtimeStatus={ovpnStatus}
               privileged={Boolean(status?.privileged)}
               isWindows={isWindows}
+              isIOS={isIOS}
               api={api}
               refreshStatus={refreshStatus}
               requestPrivilege={() => {
@@ -6499,9 +6710,11 @@ export default function App() {
                       return (
                         <>
                           <div className="flex items-center justify-between gap-2 min-w-0">
-                            <span className="whitespace-nowrap truncate text-[11px] font-medium text-muted-foreground">
-                              实时速率{" "}
-                              <span className="font-mono text-[10px]">({formatBytes(scopeTotalBytes)})</span>
+                            <span className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap truncate text-[11px] font-medium text-muted-foreground">
+                              <span>实时速率</span>
+                              <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] text-foreground/80 tabular-nums">
+                                {formatBytes(scopeTotalBytes)}
+                              </code>
                             </span>
                             <div className="inline-flex shrink-0 items-center rounded-md bg-muted p-0.5">
                               {(
@@ -6577,11 +6790,14 @@ export default function App() {
                           ↓ {formatBytes(monitorData?.res_down_bytes)} / ↑ {formatBytes(monitorData?.res_up_bytes)}
                         </div>
                         <div
-                          className="whitespace-nowrap truncate"
-                          data-tip={`命中 ${pinnedHits} 次 (${pinnedRatio}%)`}
+                          className="flex items-center gap-1.5 whitespace-nowrap truncate"
+                          data-tip={`命中 ${pinnedHits} 次 / 占比 ${pinnedRatio}%`}
                           data-tip-overflow="true"
                         >
-                          命中 {pinnedHits} 次 ({pinnedRatio}%)
+                          <span>命中 {pinnedHits} 次</span>
+                          <code className="rounded bg-muted px-1 py-0 font-mono text-[9.5px] text-foreground/80">
+                            {pinnedRatio}%
+                          </code>
                         </div>
                       </div>
                     </CardContent>
@@ -6736,7 +6952,9 @@ export default function App() {
                                     : ""}
                                   {target?.last_exit_ip || target?.name || "-"}
                                   {target?.last_error ? (
-                                    <span className="ml-1 text-rose-600 dark:text-rose-400">(异常)</span>
+                                    <span className="ml-1.5 rounded bg-rose-500/15 px-1 py-0 font-sans text-[9.5px] font-medium text-rose-600 dark:text-rose-400">
+                                      异常
+                                    </span>
                                   ) : null}
                                 </span>
                               </div>
@@ -6771,13 +6989,16 @@ export default function App() {
                         <button
                           type="button"
                           onClick={() => setMonitorTab("live")}
-                          className={`inline-flex h-6 items-center rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer tabular-nums ${
+                          className={`inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[11px] font-medium transition-colors cursor-pointer tabular-nums ${
                             monitorTab === "live"
                               ? "bg-background text-foreground shadow-sm"
                               : "text-muted-foreground hover:text-foreground"
                           }`}
                         >
-                          实时连接 ({monitorData?.active_total || 0})
+                          <span>实时连接</span>
+                          <span className="rounded bg-foreground/[0.08] px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                            {monitorData?.active_total || 0}
+                          </span>
                         </button>
                         <button
                           type="button"
@@ -6937,7 +7158,7 @@ export default function App() {
                                       <AppIconBadge path={c.source_icon} size="xs" />
                                       <span
                                         className="truncate font-medium"
-                                        data-tip={`${c.source_app || "系统进程"}${c.pid && c.pid > 0 ? ` (PID ${c.pid})` : ""}`}
+                                        data-tip={`${c.source_app || "系统进程"}${c.pid && c.pid > 0 ? ` / PID ${c.pid}` : ""}`}
                                         data-tip-overflow="true"
                                       >
                                         {c.source_app || "系统进程"}
@@ -7281,7 +7502,7 @@ export default function App() {
                               void handleAddBypass();
                             }
                           }}
-                          placeholder="域名、IP 或 CIDR（如 example.com, 10.20.0.0/16）"
+                          placeholder="域名、IP 或 CIDR，如 example.com, 10.20.0.0/16"
                           className="h-8 font-mono text-xs"
                         />
                         <Button
@@ -7335,7 +7556,8 @@ export default function App() {
                 </CardContent>
               </Card>
 
-              {/* Card 2: Direct Apps & Processes */}
+              {/* Card 2: Direct Apps & Processes (Desktop Only) */}
+              {!isIOS && (
               <Card>
                 <CardContent className="p-4 space-y-3">
                   <div className="flex flex-wrap items-center gap-2">
@@ -7399,8 +7621,8 @@ export default function App() {
                         }}
                         placeholder={
                           isWindows
-                            ? "进程名或路径（如 game.exe, D:\\Games\\App）"
-                            : "进程名或路径（如 curl, /Applications/App.app）"
+                            ? "进程名或路径，如 game.exe, D:\\Games\\App"
+                            : "进程名或路径，如 curl, /Applications/App.app"
                         }
                         className="h-8 font-mono text-xs"
                       />
@@ -7459,6 +7681,7 @@ export default function App() {
                   </div>
                 </CardContent>
               </Card>
+              )}
 
               {/* Card 3: Auto-Optimize Residential Transit Interval */}
               <Card>
@@ -7477,8 +7700,8 @@ export default function App() {
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <div className="flex items-center rounded-lg bg-muted p-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5">
                         {[3, 5, 10, 15, 30, 60].map((m) => (
                           <button
                             key={m}
@@ -7543,80 +7766,87 @@ export default function App() {
                     <h3 className="text-xs font-semibold">流量入口与端口</h3>
 
                     <div className="divide-y rounded-lg border bg-muted/20 text-[11px]">
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-muted-foreground">系统代理</span>
-                        <Switch
-                          checked={clash?.set_system_proxy ?? true}
-                          disabled={savingSettings}
-                          onCheckedChange={handleToggleSystemProxy}
-                          aria-label="系统代理"
-                        />
-                      </div>
+                      {!isIOS && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2">
+                          <span className="text-muted-foreground">系统代理</span>
+                          <Switch
+                            checked={clash?.set_system_proxy ?? true}
+                            disabled={savingSettings}
+                            onCheckedChange={handleToggleSystemProxy}
+                            aria-label="系统代理"
+                          />
+                        </div>
+                      )}
 
                       {(() => {
                         const hasTunWarn = healthWarnings.some((w) => w.scope === "tun");
                         const tunChecked = Boolean(
                           status?.privileged && status?.config.tun_enabled && !hasTunWarn
                         );
+                        const tunSettingLabel = isIOS ? "全局 VPN 隧道" : "TUN 虚拟网卡";
                         return (
                           <div className="flex items-center justify-between gap-2 px-3 py-2">
-                            <span className="text-muted-foreground">TUN 虚拟网卡</span>
+                            <span className="text-muted-foreground">{tunSettingLabel}</span>
                             <Switch
                               checked={tunChecked}
                               disabled={privPending || togglingTun}
                               onCheckedChange={handleToggleTun}
-                              aria-label="TUN 虚拟网卡"
+                              aria-label={tunSettingLabel}
                             />
                           </div>
                         );
                       })()}
 
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-muted-foreground">分流总端口</span>
-                        <div className="flex items-center gap-1.5">
-                          <code className="font-mono font-medium select-text">
-                            127.0.0.1:{status?.config.dispatcher_port || 22900}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const p = status?.config.dispatcher_port || 22900;
-                              copyText(
-                                isWindows
-                                  ? `$env:HTTPS_PROXY="http://127.0.0.1:${p}"; $env:HTTP_PROXY="http://127.0.0.1:${p}"; $env:ALL_PROXY="socks5://127.0.0.1:${p}"`
-                                  : `export https_proxy=http://127.0.0.1:${p} http_proxy=http://127.0.0.1:${p} all_proxy=socks5://127.0.0.1:${p}`,
-                                "终端代理命令"
-                              );
-                            }}
-                            data-tip="复制终端代理环境变量"
-                            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-                          >
-                            <Copy className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
+                      {!isIOS && (
+                        <>
+                          <div className="flex items-center justify-between gap-2 px-3 py-2">
+                            <span className="text-muted-foreground">分流总端口</span>
+                            <div className="flex items-center gap-1.5">
+                              <code className="font-mono font-medium select-text">
+                                127.0.0.1:{status?.config.dispatcher_port || 22900}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const p = status?.config.dispatcher_port || 22900;
+                                  copyText(
+                                    isWindows
+                                      ? `$env:HTTPS_PROXY="http://127.0.0.1:${p}"; $env:HTTP_PROXY="http://127.0.0.1:${p}"; $env:ALL_PROXY="socks5://127.0.0.1:${p}"`
+                                      : `export https_proxy=http://127.0.0.1:${p} http_proxy=http://127.0.0.1:${p} all_proxy=socks5://127.0.0.1:${p}`,
+                                    "终端代理命令"
+                                  );
+                                }}
+                                data-tip="复制终端代理环境变量"
+                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
 
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-muted-foreground">常规代理端口</span>
-                        <div className="flex items-center gap-1.5">
-                          <code className="font-mono font-medium select-text">
-                            127.0.0.1:{clash?.listen_port || 22902}
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              copyText(
-                                `http://127.0.0.1:${clash?.listen_port || 22902}`,
-                                "常规代理地址"
-                              )
-                            }
-                            data-tip="复制地址"
-                            className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-                          >
-                            <Copy className="h-3 w-3" />
-                          </button>
-                        </div>
-                      </div>
+                          <div className="flex items-center justify-between gap-2 px-3 py-2">
+                            <span className="text-muted-foreground">常规代理端口</span>
+                            <div className="flex items-center gap-1.5">
+                              <code className="font-mono font-medium select-text">
+                                127.0.0.1:{clash?.listen_port || 22902}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(
+                                    `http://127.0.0.1:${clash?.listen_port || 22902}`,
+                                    "常规代理地址"
+                                  )
+                                }
+                                data-tip="复制地址"
+                                className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+                        </>
+                      )}
 
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -7636,20 +7866,22 @@ export default function App() {
                         </div>
                         <div className="flex items-center rounded-md bg-muted p-0.5 shrink-0">
                           {(
-                            [
+                            (
                               [
-                                "traffic-box",
-                                status?.traffic_box_available !== false,
-                                status?.traffic_box_version ||
-                                  (engineCore === "traffic-box" ? status?.engine_version : ""),
-                              ],
-                              [
-                                "sing-box",
-                                status?.sing_box_available !== false,
-                                status?.sing_box_version ||
-                                  (engineCore === "sing-box" ? status?.engine_version : ""),
-                              ],
-                            ] as [EngineCore, boolean, string | undefined][]
+                                [
+                                  "traffic-box",
+                                  status?.traffic_box_available !== false,
+                                  status?.traffic_box_version ||
+                                    (engineCore === "traffic-box" ? status?.engine_version : ""),
+                                ],
+                                [
+                                  "sing-box",
+                                  status?.sing_box_available !== false,
+                                  status?.sing_box_version ||
+                                    (engineCore === "sing-box" ? status?.engine_version : ""),
+                                ],
+                              ] as [EngineCore, boolean, string | undefined][]
+                            ).filter(([core]) => !isIOS || core === "traffic-box")
                           ).map(([core, avail, ver]) => (
                             <button
                               key={core}
@@ -7711,14 +7943,18 @@ export default function App() {
 
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
                         <span className="text-muted-foreground">物理网卡</span>
-                        <span className="font-mono font-medium">
-                          {env?.physical_interface || (isWindows ? "Ethernet" : "en0")}
-                          {env?.physical_ipv4 ? ` (${env.physical_ipv4})` : ""}
+                        <span className="inline-flex items-center gap-1.5 font-mono font-medium">
+                          <span>{env?.physical_interface || (isWindows ? "Ethernet" : "en0")}</span>
+                          {env?.physical_ipv4 ? (
+                            <code className="rounded bg-muted px-1.5 py-0 text-[10px] font-normal text-muted-foreground">
+                              {env.physical_ipv4}
+                            </code>
+                          ) : null}
                         </span>
                       </div>
 
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-muted-foreground">VPN 隧道</span>
+                        <span className="shrink-0 text-muted-foreground">VPN 隧道</span>
                         {env?.vpn_tunnels && env.vpn_tunnels.length > 0 ? (
                           <span
                             className="text-right font-mono text-emerald-600 dark:text-emerald-400 cursor-help"
@@ -7729,7 +7965,7 @@ export default function App() {
                             {env.vpn_tunnels
                               .map((vt) => {
                                 const head = vt.owner_name ? `${vt.interface} / ${vt.owner_name}` : vt.interface;
-                                return `${head} (${vt.routes.length} 条路由)`;
+                                return `${head} — ${vt.routes.length} 条路由`;
                               })
                               .join("，")}
                           </span>
@@ -7747,15 +7983,17 @@ export default function App() {
                     <h3 className="text-xs font-semibold">通用</h3>
 
                     <div className="divide-y rounded-lg border bg-muted/20 text-[11px]">
-                      <div className="flex items-center justify-between gap-2 px-3 py-2">
-                        <span className="text-muted-foreground">开机自启</span>
-                        <Switch
-                          checked={Boolean(status?.auto_start)}
-                          disabled={savingSettings}
-                          onCheckedChange={handleToggleAutoStart}
-                          aria-label="开机自启"
-                        />
-                      </div>
+                      {!isIOS && (
+                        <div className="flex items-center justify-between gap-2 px-3 py-2">
+                          <span className="text-muted-foreground">开机自启</span>
+                          <Switch
+                            checked={Boolean(status?.auto_start)}
+                            disabled={savingSettings}
+                            onCheckedChange={handleToggleAutoStart}
+                            aria-label="开机自启"
+                          />
+                        </div>
+                      )}
 
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
                         <span className="text-muted-foreground">界面主题</span>
@@ -7791,17 +8029,23 @@ export default function App() {
                       <div className="flex items-center justify-between gap-2 px-3 py-2">
                         <span className="text-muted-foreground">运行权限</span>
                         {status?.privileged ? (
-                          <Badge variant="success" className="px-1.5 py-0 text-[10px]">
-                            {isWindows ? "管理员" : "已授权 (root)"}
+                          <Badge variant="success" className="gap-1 px-1.5 py-0 text-[10px]">
+                            <span>{isIOS ? "VPN 隧道已授权" : isWindows ? "管理员" : "已授权"}</span>
+                            {!isWindows && !isIOS && (
+                              <code className="rounded bg-black/15 px-1 py-0 font-mono text-[9px]">root</code>
+                            )}
+                            {isIOS && (
+                              <code className="rounded bg-black/15 px-1 py-0 font-mono text-[9px]">NEPacketTunnel</code>
+                            )}
                           </Badge>
                         ) : (
                           <Badge variant="warning" className="px-1.5 py-0 text-[10px]">
-                            普通用户
+                            {isIOS ? "待授权 VPN" : "普通用户"}
                           </Badge>
                         )}
                       </div>
 
-                      {!isWindows && (
+                      {!isWindows && !isIOS && (
                         <div className="flex items-center justify-between gap-2 px-3 py-2">
                           <span className="text-muted-foreground">Shell 代理环境</span>
                           <Button
@@ -7826,15 +8070,17 @@ export default function App() {
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 shrink-0">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            className="h-6 px-2 text-[10.5px]"
-                            onClick={handleOpenConfigDir}
-                          >
-                            打开目录
-                          </Button>
+                          {!isIOS && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-6 px-2 text-[10.5px]"
+                              onClick={handleOpenConfigDir}
+                            >
+                              打开目录
+                            </Button>
+                          )}
                           <Button
                             type="button"
                             size="sm"
@@ -7875,6 +8121,48 @@ export default function App() {
             </div>
           )}
         </div>
+
+        {/* Mobile Bottom 7-Section Navigation Bar (< 768px) */}
+        <nav
+          aria-label="移动端主导航"
+          className="grid md:hidden shrink-0 grid-cols-7 border-t bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85 pb-[env(safe-area-inset-bottom)]"
+        >
+          {(
+            [
+              { key: "clash", label: "代理", Icon: Compass },
+              { key: "rules", label: "规则", Icon: ListFilter },
+              {
+                key: "series",
+                label: "家宽",
+                Icon: residentialMode === "global" ? Globe : Layers,
+              },
+              { key: "nodes", label: "节点", Icon: Server },
+              { key: "openvpn", label: "专网", Icon: Network },
+              { key: "monitor", label: "监控", Icon: Activity },
+              { key: "settings", label: "设置", Icon: Settings },
+            ] as { key: NavSection; label: string; Icon: typeof Compass }[]
+          ).map(({ key, label, Icon }) => {
+            const active = activeNav === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveNav(key)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 py-2 text-[10px] transition-colors cursor-pointer ${
+                  active
+                    ? "font-semibold text-foreground"
+                    : "font-medium text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {active && (
+                  <span className="absolute top-0 h-0.5 w-6 rounded-b-full bg-foreground" />
+                )}
+                <Icon className={`h-4 w-4 ${active ? "stroke-[2.2]" : "stroke-[1.75]"}`} />
+                <span className="leading-tight">{label}</span>
+              </button>
+            );
+          })}
+        </nav>
       </main>
 
       {/* Add Subscription Dialog */}
@@ -7899,7 +8187,10 @@ export default function App() {
             )}
 
             <div className="space-y-1.5">
-              <Label htmlFor="sub-name">名称（可选）</Label>
+              <div className="flex items-center justify-between">
+                <Label htmlFor="sub-name">名称</Label>
+                <span className="text-[10.5px] text-muted-foreground">可选</span>
+              </div>
               <Input
                 id="sub-name"
                 value={subNameInput}
@@ -7994,7 +8285,7 @@ export default function App() {
               })}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="min-w-0 space-y-1.5">
                 <Label htmlFor="series-name">名称</Label>
                 <Input
@@ -8029,12 +8320,15 @@ export default function App() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="min-w-0 space-y-1.5">
-                <Label>备用家宽出口（故障自动切备）</Label>
+                <div className="flex items-center justify-between gap-1">
+                  <Label>备用家宽出口</Label>
+                  <span className="text-[10.5px] text-muted-foreground">故障自动切备</span>
+                </div>
                 <Select value={seriesBackupProxyId} onValueChange={setSeriesBackupProxyId}>
                   <SelectTrigger className="min-w-0">
-                    <SelectValue placeholder="不设主备（仅单节点）" />
+                    <SelectValue placeholder="不设备用节点" />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__none__">不设备用节点</SelectItem>
@@ -8060,13 +8354,14 @@ export default function App() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="strict">严格防泄漏熔断（不可达时阻断）</SelectItem>
+                    <SelectItem value="strict">严格防泄漏熔断 — 不可达时阻断</SelectItem>
                     <SelectItem value="fallback_proxy">主备均故障时回退常规代理</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
             </div>
 
+            {!isIOS && (
             <div className="min-w-0 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -8182,7 +8477,9 @@ export default function App() {
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-xs font-medium text-foreground">{spec.name}</span>
-                              <span className="text-[10.5px] text-muted-foreground">({spec.desc})</span>
+                              <span className="rounded bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">
+                                {spec.desc}
+                              </span>
                               {linked ? (
                                 <Badge variant="success" className="px-1.5 py-0 text-[10px]">
                                   已关联
@@ -8385,7 +8682,7 @@ export default function App() {
                     <Input
                       value={manualAppName}
                       onChange={(e) => setManualAppName(e.target.value)}
-                      placeholder="名称（可选）"
+                      placeholder="可选名称"
                       className="h-8 w-32 shrink-0 text-xs"
                     />
                     <Input
@@ -8425,7 +8722,7 @@ export default function App() {
                   <SelectContent>
                     {installedApps.map((a) => (
                       <SelectItem key={a.path} value={a.path}>
-                        {a.name} ({a.path})
+                        {a.name} — {a.path}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -8446,6 +8743,7 @@ export default function App() {
                 </Button>
               </div>
             </div>
+            )}
 
             <div className="min-w-0 space-y-1.5">
               <div className="flex items-center justify-between">
@@ -8487,7 +8785,10 @@ export default function App() {
           <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-0.5 space-y-3">
             <div className="grid grid-cols-3 gap-2.5">
               <div className="col-span-2 space-y-1.5">
-                <Label htmlFor="node-name">备注名称（可选）</Label>
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="node-name">备注名称</Label>
+                  <span className="text-[10.5px] text-muted-foreground">可选</span>
+                </div>
                 <Input
                   id="node-name"
                   value={proxyName}
@@ -8566,13 +8867,16 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => handleSwitchRuleEditorTab("cn")}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                     ruleEditorTab === "cn"
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground"
                   }`}
                 >
-                  大陆域名兜底 ({cnDomains.length})
+                  <span>大陆域名兜底</span>
+                  <span className="rounded bg-foreground/[0.08] px-1.5 py-0 font-mono text-[10px] tabular-nums">
+                    {cnDomains.length}
+                  </span>
                 </button>
               </div>
             </div>
@@ -8603,7 +8907,7 @@ export default function App() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {CLASH_RULE_TYPES.map((rt) => (
+                      {availableClashRuleTypes.map((rt) => (
                         <SelectItem key={rt} value={rt} className="font-mono text-xs">
                           {rt}
                         </SelectItem>
@@ -8931,11 +9235,15 @@ export default function App() {
                   </div>
                   <div>
                     <div className="text-muted-foreground">目标地址</div>
-                    <div className="mt-0.5 font-mono">
-                      {inspectedConn.dest_ip
-                        ? `${inspectedConn.dest_ip}:${inspectedConn.dest_port}`
-                        : `:${inspectedConn.dest_port}`}{" "}
-                      ({inspectedConn.network.toUpperCase()})
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
+                      <span>
+                        {inspectedConn.dest_ip
+                          ? `${inspectedConn.dest_ip}:${inspectedConn.dest_port}`
+                          : `:${inspectedConn.dest_port}`}
+                      </span>
+                      <code className="rounded bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">
+                        {inspectedConn.network.toUpperCase()}
+                      </code>
                     </div>
                   </div>
                   <div>
@@ -8944,14 +9252,22 @@ export default function App() {
                   </div>
                   <div>
                     <div className="text-muted-foreground">接入入口</div>
-                    <div className="mt-0.5 font-mono">
-                      {inspectedConn.inbound} ({inspectedConn.source_addr})
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
+                      <span>{inspectedConn.inbound}</span>
+                      {inspectedConn.source_addr && (
+                        <code className="rounded bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">
+                          {inspectedConn.source_addr}
+                        </code>
+                      )}
                     </div>
                   </div>
                   <div>
                     <div className="text-muted-foreground">连接时长</div>
-                    <div className="mt-0.5 font-mono">
-                      {inspectedConn.start_at || "-"} ({formatDuration(inspectedConn.duration_sec)})
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono">
+                      <span>{inspectedConn.start_at || "-"}</span>
+                      <code className="rounded bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">
+                        {formatDuration(inspectedConn.duration_sec)}
+                      </code>
                     </div>
                   </div>
                   <div>
@@ -8997,7 +9313,7 @@ export default function App() {
                       断开连接
                     </Button>
                   )}
-                  {inspectedConnBypassTarget && (
+                  {!isIOS && inspectedConnBypassTarget && (
                     <Button
                       type="button"
                       size="sm"
@@ -9132,28 +9448,41 @@ export default function App() {
                   {checkingUpdate || updateInfo?.phase === "checking" ? (
                     "正在查询 GitHub 正式版 Release..."
                   ) : targetVersionCompare > 0 && selectedTargetRelease ? (
-                    <span>
-                      {displayedDeltaReleases.length > 1
-                        ? `跨 ${displayedDeltaReleases.length} 个版本升级至 v${selectedTargetRelease.version}`
-                        : `可升级至 v${selectedTargetRelease.version}`}
-                      {selectedTargetRelease.asset_size
-                        ? ` (${formatBytes(selectedTargetRelease.asset_size)})`
-                        : ""}
-                      {selectedTargetRelease.published_at
-                        ? `，发布于 ${selectedTargetRelease.published_at}`
-                        : ""}
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span>
+                        {displayedDeltaReleases.length > 1
+                          ? `跨 ${displayedDeltaReleases.length} 个版本升级至 v${selectedTargetRelease.version}`
+                          : `可升级至 v${selectedTargetRelease.version}`}
+                        {selectedTargetRelease.published_at
+                          ? `，发布于 ${selectedTargetRelease.published_at}`
+                          : ""}
+                      </span>
+                      {selectedTargetRelease.asset_size ? (
+                        <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] text-foreground/80">
+                          {formatBytes(selectedTargetRelease.asset_size)}
+                        </code>
+                      ) : null}
                     </span>
                   ) : targetVersionCompare < 0 && selectedTargetRelease ? (
-                    <span>
-                      将从当前 v{currentUpdateVer} 切换至历史版本 v{selectedTargetRelease.version}
-                      {selectedTargetRelease.asset_size
-                        ? ` (${formatBytes(selectedTargetRelease.asset_size)})`
-                        : ""}
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span>
+                        将从当前 v{currentUpdateVer} 切换至历史版本 v{selectedTargetRelease.version}
+                      </span>
+                      {selectedTargetRelease.asset_size ? (
+                        <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] text-foreground/80">
+                          {formatBytes(selectedTargetRelease.asset_size)}
+                        </code>
+                      ) : null}
                     </span>
                   ) : behindVersionCount > 0 && updateInfo?.latest_version ? (
                     `当前停留在 v${currentUpdateVer}，最新正式版为 v${updateInfo.latest_version}`
                   ) : updateInfo?.last_checked_at && !updateInfo.error ? (
-                    `当前已是最新正式版本（上次检查 ${updateInfo.last_checked_at}）`
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span>当前已是最新正式版本</span>
+                      <code className="rounded bg-muted px-1.5 py-0 font-mono text-[10px] text-foreground/80">
+                        上次检查 {updateInfo.last_checked_at}
+                      </code>
+                    </span>
                   ) : (
                     `公开更新源 ${updateInfo?.repo || "Xy718/XyHomeIP"}`
                   )}
@@ -9199,20 +9528,20 @@ export default function App() {
                         value={currentUpdateVer}
                         className="text-[11px] font-mono"
                       >
-                        v{currentUpdateVer} (当前版本)
+                        v{currentUpdateVer} — 当前版本
                       </SelectItem>
                     )}
                     {availableReleases.map((rel) => {
                       const tagHint =
                         rel.is_latest && rel.relation === "current"
-                          ? " (当前 / 最新)"
+                          ? " — 当前 / 最新"
                           : rel.is_latest
-                            ? " (最新)"
+                            ? " — 最新"
                             : rel.relation === "current"
-                              ? " (当前版本)"
+                              ? " — 当前版本"
                               : rel.relation === "newer"
-                                ? " (可升级)"
-                                : " (历史版本)";
+                                ? " — 可升级"
+                                : " — 历史版本";
                       return (
                         <SelectItem
                           key={rel.version}
@@ -9267,12 +9596,19 @@ export default function App() {
               (targetVersionCompare >= 0 && Boolean(updateInfo?.release_notes))) && (
               <div className="min-w-0 space-y-1.5">
                 <div className="flex min-w-0 items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                  <span className="shrink-0 font-medium">
-                    {targetVersionCompare > 0 && displayedDeltaReleases.length > 1 && selectedTargetRelease
-                      ? `v${currentUpdateVer} 至 v${selectedTargetRelease.version} 累计更新内容（共 ${displayedDeltaReleases.length} 个版本）`
-                      : targetVersionCompare < 0 && selectedTargetRelease
-                        ? `v${selectedTargetRelease.version} 历史版本说明`
-                        : `v${selectedTargetRelease?.version || updateInfo?.latest_version || currentUpdateVer} 版本更新内容`}
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-medium">
+                    <span>
+                      {targetVersionCompare > 0 && displayedDeltaReleases.length > 1 && selectedTargetRelease
+                        ? `v${currentUpdateVer} 至 v${selectedTargetRelease.version} 累计更新内容`
+                        : targetVersionCompare < 0 && selectedTargetRelease
+                          ? `v${selectedTargetRelease.version} 历史版本说明`
+                          : `v${selectedTargetRelease?.version || updateInfo?.latest_version || currentUpdateVer} 版本更新内容`}
+                    </span>
+                    {targetVersionCompare > 0 && displayedDeltaReleases.length > 1 && selectedTargetRelease ? (
+                      <Badge variant="secondary" className="px-1.5 py-0 font-mono text-[10px] font-normal">
+                        共 {displayedDeltaReleases.length} 个版本
+                      </Badge>
+                    ) : null}
                   </span>
                   {(selectedTargetRelease?.asset_name || updateInfo?.asset_name) ? (
                     <span className="min-w-0 truncate font-mono text-[10.5px]">

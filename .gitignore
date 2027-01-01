@@ -9,3 +9,33 @@ internal/daemon/ui_dist/*
 !internal/daemon/ui_dist/.gitkeep
 *.log
 .DS_Store
+
+# iOS Rust build artifacts & Xcode local state
+ios/target/
+ios/ui_dist/
+ios/build/
+ios/DerivedData/
+ios/**/*.xcuserdata/
+ios/**/*.xcworkspace/xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM/
+*.xcarchive/
+
+# Sensitive signing, credentials, profiles & local runtime configs (NEVER commit)
+ios/signing.local.env
+*.local.env
+.env
+.env.*
+!*.env.example
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.pfx
+*.cer
+*.pem
+*.key
+*.ovpn
+api.token
+config.local.json
+sing-box-runtime.json

@@ -220,21 +220,27 @@ static CGImageRef CreateCardArtworkImage(int ssPx, CGRect cardRect, CGPathRef sq
     return result;
 }
 
-static void WritePNG(int pixelSize, BOOL compactMargin, NSString *outPath) {
+static void WritePNG(int pixelSize, BOOL compactMargin, BOOL fullBleedOpaque, NSString *outPath) {
     // 4x supersampling (2x for 1024px -> 2048px) eliminates subpixel stair-stepping
     int ss = (pixelSize >= 1024) ? 2 : 4;
     int ssPx = pixelSize * ss;
 
-    // Snap straight edges to exact 1x integer pixel grid across all sizes (16..1024)
-    CGFloat rawInset = (CGFloat)pixelSize * (compactMargin ? 0.0625 : 0.09765625);
-    CGFloat inset1x = MAX(1.0, round(rawInset));
-    CGFloat cardSize1x = (CGFloat)pixelSize - inset1x * 2.0;
-
-    CGRect cardRectSS = CGRectMake(inset1x * ss, inset1x * ss, cardSize1x * ss, cardSize1x * ss);
-    CGFloat nominalRadiusSS = cardRectSS.size.width * 0.225;
+    CGRect cardRectSS;
+    CGPathRef squircleSS;
+    if (fullBleedOpaque) {
+        cardRectSS = CGRectMake(0, 0, ssPx, ssPx);
+        squircleSS = CGPathCreateWithRect(cardRectSS, NULL);
+    } else {
+        // Snap straight edges to exact 1x integer pixel grid across all sizes (16..1024)
+        CGFloat rawInset = (CGFloat)pixelSize * (compactMargin ? 0.0625 : 0.09765625);
+        CGFloat inset1x = MAX(1.0, round(rawInset));
+        CGFloat cardSize1x = (CGFloat)pixelSize - inset1x * 2.0;
+        cardRectSS = CGRectMake(inset1x * ss, inset1x * ss, cardSize1x * ss, cardSize1x * ss);
+        CGFloat nominalRadiusSS = cardRectSS.size.width * 0.225;
+        squircleSS = CreateAppleSquirclePath(cardRectSS, nominalRadiusSS);
+    }
 
     CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGPathRef squircleSS = CreateAppleSquirclePath(cardRectSS, nominalRadiusSS);
 
     // Master supersampled canvas (holds Apple HIG subtle exterior drop shadow + clean card)
     CGContextRef masterSS = CGBitmapContextCreate(NULL, ssPx, ssPx, 8, ssPx * 4, cs,
@@ -299,7 +305,7 @@ static void WritePNG(int pixelSize, BOOL compactMargin, NSString *outPath) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc < 2) {
-            fprintf(stderr, "Usage: gen-icon <output.icns> | --png-dir <dir>\n");
+            fprintf(stderr, "Usage: gen-icon <output.icns> | --png-dir <dir> | --ios-dir <dir>\n");
             return 2;
         }
         NSFileManager *fm = [NSFileManager defaultManager];
@@ -309,7 +315,23 @@ int main(int argc, const char *argv[]) {
             int sizes[] = {16, 24, 32, 48, 64, 256};
             for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
                 NSString *name = [NSString stringWithFormat:@"icon_%d.png", sizes[i]];
-                WritePNG(sizes[i], YES, [outDir stringByAppendingPathComponent:name]);
+                WritePNG(sizes[i], YES, NO, [outDir stringByAppendingPathComponent:name]);
+            }
+            return 0;
+        }
+        if (argc >= 3 && strcmp(argv[1], "--ios-dir") == 0) {
+            NSString *outDir = [NSString stringWithUTF8String:argv[2]];
+            [fm createDirectoryAtPath:outDir withIntermediateDirectories:YES attributes:nil error:nil];
+            struct { const char *name; int px; } iosEntries[] = {
+                {"AppIcon60x60@2x.png", 120},
+                {"AppIcon60x60@3x.png", 180},
+                {"AppIcon76x76@2x.png", 152},
+                {"AppIcon83.5x83.5@2x.png", 167},
+                {"AppIcon1024x1024.png", 1024},
+            };
+            for (size_t i = 0; i < sizeof(iosEntries) / sizeof(iosEntries[0]); i++) {
+                NSString *name = [NSString stringWithUTF8String:iosEntries[i].name];
+                WritePNG(iosEntries[i].px, NO, YES, [outDir stringByAppendingPathComponent:name]);
             }
             return 0;
         }
@@ -335,7 +357,7 @@ int main(int argc, const char *argv[]) {
 
         for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); i++) {
             NSString *outPath = [tmpRoot stringByAppendingPathComponent:[NSString stringWithUTF8String:entries[i].name]];
-            WritePNG(entries[i].px, NO, outPath);
+            WritePNG(entries[i].px, NO, NO, outPath);
         }
 
         NSTask *task = [[NSTask alloc] init];

@@ -329,5 +329,5 @@ export function formatColoWithCode(colo?: string): string {
   const code = (colo || "").trim().toUpperCase();
   if (!code) return "";
   const city = CLOUDFLARE_COLO_ZH[code];
-  return city ? `${city} (${code})` : code;
+  return city ? `${city} / ${code}` : code;
 }

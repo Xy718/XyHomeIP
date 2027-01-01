@@ -1,6 +1,8 @@
 # XyHomeIP
 
-跨平台（macOS 与 Windows）双引擎网络代理桌面客户端，将 **常规代理（Clash 多订阅 / 分流规则）** 与 **家宽系列锁定（应用 + 域名集合固定住宅出口）** 合二为一，基于原生系统壳层（macOS AppKit `WKWebView` / Windows 原生 `WebView2` 窗口与系统托盘）+ Go 守护进程 (`xyhomeipd`) + `sing-box 1.13` 构建。
+三端统一（macOS、Windows 与 iOS）双引擎网络代理与家宽分流管理客户端，将 **常规代理（Clash 多订阅 / 分流规则）** 与 **家宽模板锁定（应用 / 域名集合固定住宅出口）** 合二为一：
+- **桌面端（macOS / Windows）**：基于原生系统壳层（macOS AppKit `WKWebView` / Windows 原生 `WebView2` 窗口与系统托盘）+ Go 守护进程 (`xyhomeipd`) + `traffic-box` / `sing-box` 双内核构建。
+- **移动端（iOS 17.0+）**：控制面与 `NEPacketTunnelProvider` 隧道扩展均基于纯 Rust（[ios/](ios/README.md) + `traffic-box` 内核）与共享前端界面构建，保持三端 7 大功能模块一致。
 
 ## 核心特性
 
@@ -27,8 +29,12 @@
 # 交叉编译 Windows x64 绿色压缩包与一键安装程序到 dist/
 ./scripts/build-windows.sh
 
+# 构建纯 Rust iOS 真机免签名安装包 (.ipa) 与模拟器应用包 (.app)
+./scripts/build-ios.sh
+
 # 运行全量单元与集成测试
 go test -v ./...
+(cd ios && cargo test --workspace)
 ```
 
 - **macOS 安装**：将 `dist/XyHomeIP.app` 拷入 `/Applications` 打开，在左下角点击「开启授权」安装一次 `LaunchDaemon` 即可启用完整系统代理与 TUN 接管能力。

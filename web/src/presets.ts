@@ -132,7 +132,7 @@ export const SERIES_PRESETS: SeriesPreset[] = [
     key: "x",
     label: "X / Grok 模板",
     name: "X / Grok 模板",
-    nameAliases: ["x / grok 系列", "x (x.com) 系列", "x 系列", "twitter 系列", "grok 系列", "x 模板", "grok 模板"],
+    nameAliases: ["x / grok 系列", "x 系列", "twitter 系列", "grok 系列", "x 模板", "grok 模板"],
     nameKeywords: ["grok", "twitter"],
     anchorDomain: "x.com",
     appHints: ["grok", "tweetdeck", "twitter"],
@@ -344,20 +344,35 @@ export interface SeriesAppsAnalysis {
 }
 
 export function resolveSeriesPreset(seriesName: string, domains: string[]): SeriesPreset | null {
-  const sName = seriesName.trim().toLowerCase();
+  const sNameRaw = seriesName.trim().toLowerCase();
+  const sName = sNameRaw
+    .replace(/\s*[(\uFF08][^)\uFF09]*[)\uFF09]\s*/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   const existingSet = new Set((domains || []).map(normalizeBareDomain).filter(Boolean));
 
-  if (sName) {
-    const exact = SERIES_PRESETS.find(
-      (p) =>
-        p.name.toLowerCase() === sName ||
-        p.label.toLowerCase() === sName ||
-        (p.nameAliases || []).some((alias) => alias.toLowerCase() === sName)
-    );
+  if (sNameRaw) {
+    const exact = SERIES_PRESETS.find((p) => {
+      const pName = p.name.toLowerCase();
+      const pLabel = p.label.toLowerCase();
+      return (
+        pName === sNameRaw ||
+        pName === sName ||
+        pLabel === sNameRaw ||
+        pLabel === sName ||
+        (p.nameAliases || []).some((alias) => {
+          const al = alias.toLowerCase();
+          return al === sNameRaw || al === sName;
+        })
+      );
+    });
     if (exact) return exact;
 
     const byKeyword = SERIES_PRESETS.find((p) =>
-      (p.nameKeywords || []).some((kw) => sName.includes(kw.toLowerCase()))
+      (p.nameKeywords || []).some((kw) => {
+        const k = kw.toLowerCase();
+        return sNameRaw.includes(k) || sName.includes(k);
+      })
     );
     if (byKeyword) return byKeyword;
   }

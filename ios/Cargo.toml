@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/xyhomeip-ios-core",
+  "crates/xyhomeip-ios-tunnel",
+  "crates/xyhomeip-ios-app",
+]
+
+[workspace.package]
+version = "1.0.9"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+authors = ["Xy718 <45084242+Xy718@users.noreply.github.com>"]
+
+[workspace.dependencies]
+anyhow = "1.0"
+axum = "0.7"
+base64 = "0.22"
+bytes = "1.9"
+futures-util = "0.3"
+hex = "0.4"
+http = "1.2"
+idna = "1.0"
+ipnet = { version = "2.10", features = ["serde"] }
+libc = "0.2"
+parking_lot = "0.12"
+rand = "0.8"
+regex = "1.11"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.42", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros", "fs", "signal"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tower-http = { version = "0.6", features = ["cors"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = "2.5"
+webpki-roots = "0.26"
+
+tb-config = { path = "../../traffic-box/crates/tb-config" }
+tb-srs = { path = "../../traffic-box/crates/tb-srs" }
+tb-procmap = { path = "../../traffic-box/crates/tb-procmap" }
+tb-dns = { path = "../../traffic-box/crates/tb-dns" }
+tb-router = { path = "../../traffic-box/crates/tb-router" }
+tb-outbound = { path = "../../traffic-box/crates/tb-outbound" }
+tb-inbound = { path = "../../traffic-box/crates/tb-inbound" }
+tb-tun = { path = "../../traffic-box/crates/tb-tun" }
+tb-api = { path = "../../traffic-box/crates/tb-api" }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

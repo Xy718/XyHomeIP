@@ -565,7 +565,7 @@ func (s *Server) sampleMonitorTick() {
 			if hasProxyCfg {
 				exitLabel = pCfg.Name
 				if pCfg.LastExitIP != "" && !strings.Contains(exitLabel, pCfg.LastExitIP) {
-					exitLabel = fmt.Sprintf("%s (%s)", pCfg.Name, pCfg.LastExitIP)
+					exitLabel = fmt.Sprintf("%s / %s", pCfg.Name, pCfg.LastExitIP)
 				}
 			}
 
@@ -676,7 +676,7 @@ func (s *Server) sampleMonitorTick() {
 
 			inboundLabel := fmt.Sprintf("系统代理 :%d", cfg.DispatcherPort)
 			if (matchType == "tun" && s.sb.TUNRunning()) || isTunMeta {
-				inboundLabel = "TUN (" + s.sb.TUNInterfaceName() + ")"
+				inboundLabel = "TUN / " + s.sb.TUNInterfaceName()
 			} else if !resolvedResPort && hasProxyCfg && pCfg.LocalPort > 0 {
 				inboundLabel = fmt.Sprintf("本地端口 :%d", pCfg.LocalPort)
 			}
@@ -791,7 +791,7 @@ func (s *Server) sampleMonitorTick() {
 
 		inboundLabel := fmt.Sprintf("系统代理 :%d", cfg.DispatcherPort)
 		if isKernelTUNMetaType(c.Metadata.Type) {
-			inboundLabel = "TUN (" + s.sb.TUNInterfaceName() + ")"
+			inboundLabel = "TUN / " + s.sb.TUNInterfaceName()
 		}
 		clientHop := srcApp
 		if clientHop == "" {
@@ -808,14 +808,14 @@ func (s *Server) sampleMonitorTick() {
 			if strings.HasPrefix(leaf, "direct-vpn-") {
 				iface := strings.TrimPrefix(leaf, "direct-vpn-")
 				if s.isManagedOpenVPNInterface(iface, cfg) {
-					exitName = "内网专网 (" + iface + ")"
+					exitName = "内网专网 / " + iface
 					ruleLabel = "内网专网"
 				} else {
-					exitName = "企业 VPN (" + iface + ")"
+					exitName = "企业 VPN / " + iface
 					ruleLabel = "企业 VPN"
 				}
 			} else {
-				exitName = "直连 (" + physNIC + ")"
+				exitName = "直连 / " + physNIC
 				if matched, _ := procmap.MatchesBypassApps(procmap.ProcessInfo{
 					PID:           pid,
 					ProcessName:   srcApp,

@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "test": "node --experimental-strip-types --test src/polling.test.ts",
+    "lint:ui": "node ../scripts/lint-ui.mjs",
+    "test": "node --test ../scripts/paren-data-policy.test.mjs && node ../scripts/lint-ui.mjs && node --experimental-strip-types --test src/polling.test.ts",
     "build": "tsc -b && vite build"
   },
   "dependencies": {

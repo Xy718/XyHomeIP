@@ -1,0 +1,41 @@
+[package]
+name = "xyhomeip-ios-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+http.workspace = true
+idna.workspace = true
+ipnet.workspace = true
+libc.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+regex.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url.workspace = true
+webpki-roots.workspace = true
+
+tb-api.workspace = true
+tb-config.workspace = true
+tb-dns.workspace = true
+tb-inbound.workspace = true
+tb-outbound.workspace = true
+tb-procmap.workspace = true
+tb-router.workspace = true
+tb-srs.workspace = true
+tb-tun.workspace = true

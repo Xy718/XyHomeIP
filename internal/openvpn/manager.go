@@ -407,7 +407,7 @@ func (m *Manager) Apply(cfg model.AppConfig) error {
 			State:             StateError,
 			ActiveProfileID:   prof.ID,
 			ActiveProfileName: prof.Name,
-			LastError:         "未找到内置 OpenVPN 引擎组件 (xyhomeip-openvpn)",
+			LastError:         "未找到内置 OpenVPN 引擎组件: xyhomeip-openvpn",
 		}
 		m.stateMu.Unlock()
 		return nil
@@ -718,7 +718,7 @@ func (m *Manager) watchProcessLifecycle(seq uint64, proc *platformProcess, specH
 		m.status.State = StateError
 		if m.status.LastError == "" {
 			if err != nil {
-				m.status.LastError = "专网连接进程已退出 (" + err.Error() + ")"
+				m.status.LastError = "专网连接进程已退出: " + err.Error()
 			} else {
 				m.status.LastError = "专网连接已断开"
 			}
@@ -955,7 +955,7 @@ func (m *Manager) handleLogMessage(
 
 		m.stateMu.Lock()
 		m.status.State = StateAuthFailed
-		m.status.LastError = "服务端拒绝认证 (AUTH_FAILED)，请检查专网账号密码或客户端证书"
+		m.status.LastError = "服务端拒绝认证: AUTH_FAILED，请检查专网账号密码或客户端证书"
 		m.stateMu.Unlock()
 
 		_ = conn.SetWriteDeadline(time.Now().Add(400 * time.Millisecond))

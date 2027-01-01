@@ -1,0 +1,29 @@
+[package]
+name = "xyhomeip-ios-tunnel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[lib]
+name = "xyhomeip_ios_tunnel"
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+anyhow.workspace = true
+ipnet.workspace = true
+libc.workspace = true
+parking_lot.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+tb-api.workspace = true
+tb-config.workspace = true
+tb-dns.workspace = true
+tb-outbound.workspace = true
+tb-procmap.workspace = true
+tb-router.workspace = true
+tb-tun.workspace = true
+xyhomeip-ios-core = { path = "../xyhomeip-ios-core" }

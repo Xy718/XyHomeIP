@@ -1614,10 +1614,10 @@ func (s *Server) buildHealthWarnings(cfg model.AppConfig, sysManaged, tunActive,
 			}
 			effMode := model.EffectiveTransitMode(p)
 			action := "test_proxy"
-			msg := fmt.Sprintf("家宽节点 %s 无法连通（%s）", p.Name, reason)
+			msg := fmt.Sprintf("家宽节点 %s 无法连通：%s", p.Name, reason)
 			if effMode == model.TransitModeClash && len(cfg.Clash.Nodes) > 0 {
 				action = "switch_auto_transit"
-				msg = fmt.Sprintf("家宽节点 %s 无法连通（%s），当前跟随的常规代理节点可能拦截了 %d 端口", p.Name, reason, p.Port)
+				msg = fmt.Sprintf("家宽节点 %s 无法连通：%s，当前跟随的常规代理节点可能拦截了 %d 端口", p.Name, reason, p.Port)
 			} else if effMode == model.TransitModeAuto && len(cfg.Clash.Nodes) > 0 {
 				action = "optimize_transit"
 			}
@@ -1635,10 +1635,10 @@ func (s *Server) buildHealthWarnings(cfg model.AppConfig, sysManaged, tunActive,
 	// 4. Active General Clash node continuous connection failures
 	if clashActive && cfg.Clash.Mode != "direct" && clashRuntimeErr != "" {
 		action := "open_clash"
-		msg := fmt.Sprintf("常规代理当前节点连续连接失败（%s），建议切换自动优选或其他节点", clashRuntimeErr)
+		msg := fmt.Sprintf("常规代理当前节点连续连接失败：%s，建议切换自动优选或其他节点", clashRuntimeErr)
 		if model.IsClashAutoSelected(cfg.Clash) {
 			action = "optimize_clash"
-			msg = fmt.Sprintf("常规代理节点连续连接异常（%s），可点击立即重新优选", clashRuntimeErr)
+			msg = fmt.Sprintf("常规代理节点连续连接异常：%s，可点击立即重新优选", clashRuntimeErr)
 		} else {
 			action = "switch_auto_clash"
 		}
@@ -2012,14 +2012,14 @@ func (s *Server) ingestGeneralHistoryFromKernel(conns []singbox.KernelConnection
 			if strings.HasPrefix(leaf, "direct-vpn-") {
 				iface := strings.TrimPrefix(leaf, "direct-vpn-")
 				if s.isManagedOpenVPNInterface(iface, cfg) {
-					exitName = "内网专网 (" + iface + ")"
+					exitName = "内网专网 / " + iface
 					ruleLabel = "内网专网"
 				} else {
-					exitName = "企业 VPN (" + iface + ")"
+					exitName = "企业 VPN / " + iface
 					ruleLabel = "企业 VPN"
 				}
 			} else {
-				exitName = "直连 (" + physNIC + ")"
+				exitName = "直连 / " + physNIC
 				execCandidate := stripKernelProcUser(c.Metadata.ProcessPath)
 				if matched, _ := procmap.MatchesBypassApps(procmap.ProcessInfo{
 					PID:           pid,
@@ -2068,16 +2068,16 @@ func (s *Server) handleShortPassthrough(host string, proc procmap.ProcessInfo) {
 	}
 
 	if !cfg.Clash.Enabled || len(cfg.Clash.Nodes) == 0 || cfg.Clash.Mode == "direct" {
-		s.disp.RecordGeneralHit("direct", "全局直连", proc.ProcessName, proc.AppBundlePath, h, "直连 ("+physNIC+")", proc.PID)
+		s.disp.RecordGeneralHit("direct", "全局直连", proc.ProcessName, proc.AppBundlePath, h, "直连 / "+physNIC, proc.PID)
 		return
 	}
 	if ip := net.ParseIP(h); ip != nil {
 		if ip.IsPrivate() || ip.IsLoopback() {
-			s.disp.RecordGeneralHit("direct", "局域网直连", proc.ProcessName, proc.AppBundlePath, h, "直连 ("+physNIC+")", proc.PID)
+			s.disp.RecordGeneralHit("direct", "局域网直连", proc.ProcessName, proc.AppBundlePath, h, "直连 / "+physNIC, proc.PID)
 			return
 		}
 		if cfg.Clash.Mode != "global" && singbox.IsBuiltInCNIPv4(ip) {
-			s.disp.RecordGeneralHit("direct", "大陆 IP 直连", proc.ProcessName, proc.AppBundlePath, h, "直连 ("+physNIC+")", proc.PID)
+			s.disp.RecordGeneralHit("direct", "大陆 IP 直连", proc.ProcessName, proc.AppBundlePath, h, "直连 / "+physNIC, proc.PID)
 			return
 		}
 	}
@@ -2089,7 +2089,7 @@ func (s *Server) handleShortPassthrough(host string, proc procmap.ProcessInfo) {
 				if isCustom {
 					lbl = "自定义直连"
 				}
-				s.disp.RecordGeneralHit("direct", lbl, proc.ProcessName, proc.AppBundlePath, h, "直连 ("+physNIC+")", proc.PID)
+				s.disp.RecordGeneralHit("direct", lbl, proc.ProcessName, proc.AppBundlePath, h, "直连 / "+physNIC, proc.PID)
 				return
 			case "reject":
 				return
@@ -2103,7 +2103,7 @@ func (s *Server) handleShortPassthrough(host string, proc procmap.ProcessInfo) {
 			}
 		}
 		if model.MatchCNDomain(h, model.EffectiveCNDomains(cfg.Clash)) {
-			s.disp.RecordGeneralHit("direct", "大陆域名直连", proc.ProcessName, proc.AppBundlePath, h, "直连 ("+physNIC+")", proc.PID)
+			s.disp.RecordGeneralHit("direct", "大陆域名直连", proc.ProcessName, proc.AppBundlePath, h, "直连 / "+physNIC, proc.PID)
 			return
 		}
 	}
@@ -4385,7 +4385,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 			} else if req.AddBypassApp != nil {
 				norm, ok := model.NormalizeBypassAppEntry(*req.AddBypassApp)
 				if !ok {
-					return errors.New("请输入有效的应用路径或进程名称（如 game.exe、curl）")
+					return errors.New("请输入有效的应用路径或进程名称，如 game.exe、curl")
 				}
 				cfg.BypassApps = model.NormalizeBypassApps(append(append([]model.SeriesApp(nil), cfg.BypassApps...), norm))
 			} else if req.RemoveBypassApp != nil {
@@ -4459,7 +4459,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 					cfg.ResidentialTransitURI = ""
 				case model.TransitModeCustom:
 					if uri == "" {
-						return errors.New("自定义前置模式需要填写有效的节点 URI（vless:// / hy2:// / trojan:// / ss://）")
+						return errors.New("自定义前置模式需要填写有效的节点 URI，支持 vless://、hy2://、trojan://、ss://")
 					}
 					if _, tErr := model.BuildTransitOutbound(uri, "transit-validate", "en0"); tErr != nil {
 						return fmt.Errorf("前置节点 URI 格式无效: %w", tErr)

@@ -975,9 +975,9 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (UpdateStatus, error) {
 			}
 			var apiErr error
 			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-				apiErr = errors.New("GitHub 公开接口请求过于频繁（当前网络出口触发匿名限流），请稍后再试")
+				apiErr = errors.New("GitHub 公开接口请求过于频繁，当前网络出口触发匿名限流，请稍后再试")
 			} else {
-				apiErr = fmt.Errorf("获取 GitHub Release 版本列表失败 (HTTP %d)，请稍后重试", resp.StatusCode)
+				apiErr = fmt.Errorf("获取 GitHub Release 版本列表失败: HTTP %d，请稍后重试", resp.StatusCode)
 			}
 			now := time.Now()
 			u.mu.Lock()
@@ -1096,7 +1096,7 @@ func (u *Updater) CheckForUpdates(ctx context.Context) (UpdateStatus, error) {
 			if entries[i].info.ReleaseNotes != "" {
 				header := fmt.Sprintf("### v%s", entries[i].info.Version)
 				if entries[i].info.PublishedAt != "" {
-					header += fmt.Sprintf(" (%s)", entries[i].info.PublishedAt)
+					header += fmt.Sprintf(" — %s", entries[i].info.PublishedAt)
 				}
 				newerNoteParts = append(newerNoteParts, header+"\n\n"+entries[i].info.ReleaseNotes)
 			}
@@ -1339,7 +1339,7 @@ func (u *Updater) runApplyPipeline(zipAsset ghReleaseAsset, sumsAsset *ghRelease
 			b, readErr := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
 			_ = resp.Body.Close()
 			if readErr != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-				sumsFetchErr = fmt.Errorf("读取 SHA256 校验文件失败 (HTTP %d)", resp.StatusCode)
+				sumsFetchErr = fmt.Errorf("读取 SHA256 校验文件失败: HTTP %d", resp.StatusCode)
 			} else {
 				sumsText = string(b)
 			}
@@ -1410,9 +1410,9 @@ func (u *Updater) runApplyPipeline(zipAsset ghReleaseAsset, sumsAsset *ghRelease
 			u.status.TotalBytes = totalSize
 			u.status.ProgressPct = pct
 			if targetVerStr != "" {
-				u.status.Message = fmt.Sprintf("正在下载 v%s 安装包 (%s / %s)...", targetVerStr, model.FormatByteSize(downloaded), model.FormatByteSize(totalSize))
+				u.status.Message = fmt.Sprintf("正在下载 v%s 安装包 %s / %s...", targetVerStr, model.FormatByteSize(downloaded), model.FormatByteSize(totalSize))
 			} else {
-				u.status.Message = fmt.Sprintf("正在下载更新包 (%s / %s)...", model.FormatByteSize(downloaded), model.FormatByteSize(totalSize))
+				u.status.Message = fmt.Sprintf("正在下载更新包 %s / %s...", model.FormatByteSize(downloaded), model.FormatByteSize(totalSize))
 			}
 			u.bumpStateSeqLocked()
 			u.mu.Unlock()
@@ -1441,7 +1441,7 @@ func (u *Updater) runApplyPipeline(zipAsset ghReleaseAsset, sumsAsset *ghRelease
 
 	actualSHA := hex.EncodeToString(hasher.Sum(nil))
 	if !strings.EqualFold(actualSHA, expectedSHA) {
-		return u.setPipelineError(fmt.Errorf("安装包 SHA256 校验不一致（期望 %s...，实际 %s...），已安全中止", expectedSHA[:12], actualSHA[:12]))
+		return u.setPipelineError(fmt.Errorf("安装包 SHA256 校验不一致：期望 %s...，实际 %s...，已安全中止", expectedSHA[:12], actualSHA[:12]))
 	}
 
 	return u.installVerifiedZip(ctx, tmpDir, zipPath, skipRestart)

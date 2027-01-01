@@ -401,7 +401,7 @@ export interface HealthWarning {
 
 export interface StatusResponse {
   version: string;
-  platform?: "darwin" | "windows" | string;
+  platform?: "darwin" | "windows" | "ios" | string;
   privileged: boolean;
   auto_start?: boolean;
   singbox_running: boolean;

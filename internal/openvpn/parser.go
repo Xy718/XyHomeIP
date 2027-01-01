@@ -249,7 +249,7 @@ func ParseAndSanitizeOVPN(rawContent, sourceFileDir string) (ParsedOVPN, error) 
 			if len(toks) >= 2 {
 				devName := strings.ToLower(toks[1])
 				if strings.HasPrefix(devName, "tap") {
-					return ParsedOVPN{}, errors.New("暂不支持二层桥接 (dev tap) 配置，请使用标准三层隧道 (dev tun) 的 .ovpn 文件")
+					return ParsedOVPN{}, errors.New("暂不支持二层桥接 dev tap 配置，请使用标准三层隧道 dev tun 的 .ovpn 文件")
 				}
 			}
 			// Omit raw `dev` line here; Manager injects explicit platform `--dev` / `--dev-node` arguments.
@@ -257,7 +257,7 @@ func ParseAndSanitizeOVPN(rawContent, sourceFileDir string) (ParsedOVPN, error) 
 
 		case "dev-type":
 			if len(toks) >= 2 && strings.EqualFold(toks[1], "tap") {
-				return ParsedOVPN{}, errors.New("暂不支持二层桥接 (dev-type tap) 配置，请使用标准三层隧道 (dev tun) 的 .ovpn 文件")
+				return ParsedOVPN{}, errors.New("暂不支持二层桥接 dev-type tap 配置，请使用标准三层隧道 dev tun 的 .ovpn 文件")
 			}
 			outLines = append(outLines, lineTrim)
 
@@ -359,7 +359,7 @@ func ParseAndSanitizeOVPN(rawContent, sourceFileDir string) (ParsedOVPN, error) 
 		return ParsedOVPN{}, errors.New(".ovpn 配置文件缺少有效的 remote 服务端地址")
 	}
 	if !hasCertOrAuth {
-		return ParsedOVPN{}, errors.New(".ovpn 配置文件缺少证书 (<ca>/<cert>) 或认证配置")
+		return ParsedOVPN{}, errors.New(".ovpn 配置文件缺少证书 <ca>/<cert> 或认证配置")
 	}
 
 	parsed.SanitizedContent = strings.Join(outLines, "\n") + "\n"

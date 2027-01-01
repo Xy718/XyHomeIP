@@ -418,10 +418,10 @@ func (d *Dispatcher) SetVPNTunnels(tunnels []netenv.VPNTunnelInfo) {
 			continue
 		}
 		ruleLbl := "企业 VPN"
-		exitLbl := "企业 VPN (" + iface + ")"
+		exitLbl := "企业 VPN / " + iface
 		if strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网") {
 			ruleLbl = "内网专网"
-			exitLbl = "内网专网 (" + iface + ")"
+			exitLbl = "内网专网 / " + iface
 		}
 		ct := compiledVPNTunnel{
 			iface:     iface,
@@ -1024,7 +1024,7 @@ func isHTTPUpgradeRequest(req *http.Request) bool {
 func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.ProcessInfo, entry model.SeriesApp, physNIC string) {
 	exitLabel := "直连"
 	if physNIC != "" {
-		exitLabel = "直连 (" + physNIC + ")"
+		exitLabel = "直连 / " + physNIC
 	}
 	d.handleForcedDirectBypassWithLabels(client, pinfo, entry, "强制直连", exitLabel)
 }
@@ -1765,7 +1765,7 @@ func (d *Dispatcher) handleGlobalResidentialSOCKS5(
 		}
 		exitLabel := "直连"
 		if physNIC != "" {
-			exitLabel = "直连 (" + physNIC + ")"
+			exitLabel = "直连 / " + physNIC
 		}
 		d.RecordGeneralHit("direct", "不代理池直连", pinfo.ProcessName, pinfo.AppBundlePath, host, exitLabel, pinfo.PID)
 		d.trackForcedDirect(client, upstream, true)

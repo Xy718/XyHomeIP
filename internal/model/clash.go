@@ -2156,9 +2156,9 @@ func BuildMergedClashRuleItems(cfg ClashConfig) []ClashRuleItem {
 		matchTarget = "DIRECT"
 	}
 	if cnList := EffectiveCNDomains(cfg); len(cnList) > 0 {
-		label := fmt.Sprintf("CN Domains + GeoSite-CN (大陆全量域名库 9680+ 条, 核心 %d 条)", len(cnList))
+		label := fmt.Sprintf("CN Domains + GeoSite-CN — 大陆全量域名库 9680+ 条，核心 %d 条", len(cnList))
 		if cfg.CNDomainsCustomized {
-			label = fmt.Sprintf("CN Domains (大陆域名兜底, 自定义 %d 条)", len(cnList))
+			label = fmt.Sprintf("CN Domains — 大陆域名兜底，自定义 %d 条", len(cnList))
 		}
 		out = append(out, ClashRuleItem{
 			Type:     "DOMAIN-SUFFIX",

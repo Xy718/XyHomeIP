@@ -2210,7 +2210,7 @@ func ResolveDirectDNSServer(cfg model.AppConfig, env netenv.EnvironmentSnapshot)
 			"server":      target,
 			"server_port": 53,
 			"detour":      "direct-nic",
-		}, fmt.Sprintf("%s (%s)", target, suffix)
+		}, fmt.Sprintf("%s / %s", target, suffix)
 	}
 	return map[string]any{
 		"type":        "https",
@@ -2219,7 +2219,7 @@ func ResolveDirectDNSServer(cfg model.AppConfig, env netenv.EnvironmentSnapshot)
 		"server_port": 443,
 		"path":        "/dns-query",
 		"detour":      "direct-nic",
-	}, "223.5.5.5 (DoH)"
+	}, "223.5.5.5 / DoH"
 }
 
 func clashNodeTag(nodeID string) string {
@@ -2812,7 +2812,7 @@ func (m *Manager) startAndVerifyWithOptionsLocked(raw []byte, newHash string, cf
 	netenv.HideSubprocessWindow(checkCmd)
 	configureSingBoxCmdPlatform(checkCmd)
 	if out, err := checkCmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("%s 配置校验失败: %s (%w)", desiredCore, strings.TrimSpace(stripANSI(string(out))), err)
+		return fmt.Errorf("%s 配置校验失败: %s — %w", desiredCore, strings.TrimSpace(stripANSI(string(out))), err)
 	}
 	if m.isPreemptedForOtherCore(desiredCore) {
 		return fmt.Errorf("%s 启动已取消以响应内核切换", desiredCore)
@@ -3150,7 +3150,7 @@ func (m *Manager) Apply(cfg model.AppConfig, env netenv.EnvironmentSnapshot, sni
 				fbHash := desiredCore + "|" + desiredBin + "|" + string(rawNoTUN) + "|" + env.PhysicalIPv4
 				if fbErr := m.startAndVerifyLocked(rawNoTUN, fbHash, cfg, env, false, ""); fbErr == nil {
 					m.stateMu.Lock()
-					m.tunFallbackWarn = "TUN 模式开启失败，已自动关闭（" + tunErrText + "）"
+					m.tunFallbackWarn = "TUN 模式开启失败，已自动关闭：" + tunErrText
 					m.stateMu.Unlock()
 					return &TUNStartError{Err: err}
 				}
@@ -3324,7 +3324,7 @@ func probeLocalPortTimeout(ctx context.Context, localPort int, hasTransit bool, 
 		lower := strings.ToLower(msg)
 		if strings.Contains(lower, "reset by peer") || strings.Contains(lower, "empty reply") || strings.Contains(lower, "timed out") || strings.Contains(lower, "eof") {
 			if hasTransit {
-				hint = "当前前置节点连接该家宽端口失败（部分中转线路会拦截非标端口）；可在「常规代理」中切换其他节点，或在节点「前置」中指定独立节点。"
+				hint = "当前前置节点连接该家宽端口失败，部分中转线路会拦截非标端口；可在「常规代理」中切换其他节点，或在节点「前置」中指定独立节点。"
 			} else {
 				hint = "直连该家宽节点超时或被防火墙重置；请先在「常规代理」导入订阅节点作为默认前置，或配置自定义前置。"
 			}
@@ -3425,7 +3425,7 @@ func probeLocalPortPureGo(ctx context.Context, localPort int, hasTransit bool, m
 		lower := strings.ToLower(msg)
 		if strings.Contains(lower, "reset") || strings.Contains(lower, "eof") || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline") {
 			if hasTransit {
-				hint = "当前前置节点连接该家宽端口失败（部分中转线路会拦截非标端口）；可在「常规代理」中切换其他节点，或在节点「前置」中指定独立节点。"
+				hint = "当前前置节点连接该家宽端口失败，部分中转线路会拦截非标端口；可在「常规代理」中切换其他节点，或在节点「前置」中指定独立节点。"
 			} else {
 				hint = "直连该家宽节点超时或被防火墙重置；请先在「常规代理」导入订阅节点作为默认前置，或配置自定义前置。"
 			}

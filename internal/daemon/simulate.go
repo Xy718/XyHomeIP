@@ -78,39 +78,39 @@ func parseSimulateTarget(raw string) (host string, port int, err error) {
 func describeDirectDNS(cfg model.AppConfig, physNIC string) string {
 	switch model.EffectiveDirectDNSMode(cfg) {
 	case model.DirectDNSModeDoH:
-		return fmt.Sprintf("加密 DoH 直连 (https://223.5.5.5/dns-query, %s)", physNIC)
+		return fmt.Sprintf("加密 DoH 直连 / https://223.5.5.5/dns-query / %s", physNIC)
 	case model.DirectDNSModeSystem:
-		return fmt.Sprintf("物理网卡系统 DNS (%s)", physNIC)
+		return fmt.Sprintf("物理网卡系统 DNS / %s", physNIC)
 	default:
-		return fmt.Sprintf("智能直连 DNS (加密 DoH 223.5.5.5 优先, %s)", physNIC)
+		return fmt.Sprintf("智能直连 DNS / 加密 DoH 223.5.5.5 优先 / %s", physNIC)
 	}
 }
 
 func describeResidentialTransitHop(p model.ResidentialProxy, cfg model.AppConfig, activeClashName, physNIC string) string {
 	switch model.EffectiveTransitMode(p) {
 	case model.TransitModeDirect:
-		return fmt.Sprintf("物理网卡直连 (%s)", physNIC)
+		return fmt.Sprintf("物理网卡直连 / %s", physNIC)
 	case model.TransitModeCustom:
 		if u, err := url.Parse(strings.TrimSpace(p.TransitURI)); err == nil && u.Host != "" {
-			return fmt.Sprintf("独立前置节点 (%s://%s)", strings.ToLower(u.Scheme), u.Host)
+			return fmt.Sprintf("独立前置节点 / %s://%s", strings.ToLower(u.Scheme), u.Host)
 		}
 		return "独立前置节点"
 	case model.TransitModeAuto:
 		if p.AutoTransitNodeName != "" {
 			if p.AutoTransitLatencyMs > 0 {
-				return fmt.Sprintf("智能优选前置: %s (双跳 %dms)", p.AutoTransitNodeName, p.AutoTransitLatencyMs)
+				return fmt.Sprintf("智能优选前置: %s / 双跳 %dms", p.AutoTransitNodeName, p.AutoTransitLatencyMs)
 			}
 			return "智能优选前置: " + p.AutoTransitNodeName
 		}
 		if len(cfg.Clash.Nodes) > 0 && activeClashName != "" {
 			return "智能优选前置: " + activeClashName
 		}
-		return fmt.Sprintf("智能优选前置 (未导入订阅, 回退 %s)", physNIC)
+		return fmt.Sprintf("智能优选前置 / 未导入订阅，回退 %s", physNIC)
 	default:
 		if len(cfg.Clash.Nodes) > 0 && activeClashName != "" {
 			return "跟随常规代理: " + activeClashName
 		}
-		return fmt.Sprintf("无可用订阅前置 (回退 %s)", physNIC)
+		return fmt.Sprintf("无可用订阅前置 / 回退 %s", physNIC)
 	}
 }
 
@@ -173,7 +173,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	directDNS := describeDirectDNS(cfg, physNIC)
-	directExit := fmt.Sprintf("物理网卡直连 (%s)", physNIC)
+	directExit := fmt.Sprintf("物理网卡直连 / %s", physNIC)
 	activeClashName := s.sb.ResolveActiveClashName(cfg.Clash.Nodes)
 	if activeClashName == "" && len(cfg.Clash.Nodes) > 0 {
 		if cfg.Clash.SelectedNodeID != "" && cfg.Clash.SelectedNodeID != "__auto__" {
@@ -216,16 +216,16 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		isManaged := strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网")
-		stageLabel := "企业 VPN 内网保护 (Priority 0)"
-		vpnExit := "企业 VPN 隧道 (" + vt.Interface + ")"
+		stageLabel := "企业 VPN 内网保护 — Priority 0"
+		vpnExit := "企业 VPN 隧道 / " + vt.Interface
 		if isManaged {
-			stageLabel = "内网专网路由保护 (Priority 0)"
-			vpnExit = strings.TrimSpace(vt.OwnerName) + " (" + vt.Interface + ")"
+			stageLabel = "内网专网路由保护 — Priority 0"
+			vpnExit = strings.TrimSpace(vt.OwnerName) + " / " + vt.Interface
 		}
 		if targetIP == nil && len(vt.DNSDomains) > 0 && model.MatchDomainSuffixList(host, vt.DNSDomains) {
 			vpnDNS := directDNS
 			if len(vt.DNSServers) > 0 {
-				vpnDNS = fmt.Sprintf("专网内网 DNS (%s 经 %s)", vt.DNSServers[0], vt.Interface)
+				vpnDNS = fmt.Sprintf("专网内网 DNS / %s 经 %s", vt.DNSServers[0], vt.Interface)
 			}
 			writeJSON(w, http.StatusOK, RouteSimulateResponse{
 				OK:           true,
@@ -257,7 +257,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 					Category:     "vpn",
 					MatchedStage: stageLabel,
 					MatchedRule:  "专网路由网段 " + cidr,
-					DNSPath:      "无需 DNS 解析 (IP 直访)",
+					DNSPath:      "无需 DNS 解析 / IP 直访",
 					ExitHop:      vpnExit,
 					Chain:        buildChain(appLabel, vpnExit, fmt.Sprintf("%s:%d", host, port)),
 				})
@@ -309,11 +309,11 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 				for _, cidr := range vt.Routes {
 					if _, ipNet, cErr := net.ParseCIDR(cidr); cErr == nil && ipNet != nil && ipNet.Contains(rIP) {
 						isManaged := strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网")
-						stageLabel := "企业 VPN 内网保护 (Priority 0)"
-						vpnExit := "企业 VPN 隧道 (" + vt.Interface + ")"
+						stageLabel := "企业 VPN 内网保护 — Priority 0"
+						vpnExit := "企业 VPN 隧道 / " + vt.Interface
 						if isManaged {
-							stageLabel = "内网专网路由保护 (Priority 0)"
-							vpnExit = strings.TrimSpace(vt.OwnerName) + " (" + vt.Interface + ")"
+							stageLabel = "内网专网路由保护 — Priority 0"
+							vpnExit = strings.TrimSpace(vt.OwnerName) + " / " + vt.Interface
 						}
 						writeJSON(w, http.StatusOK, RouteSimulateResponse{
 							OK:           true,
@@ -341,7 +341,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		if matched, entry := procmap.MatchesBypassApps(pinfo, cfg.BypassApps); matched {
 			dnsInfo := directDNS
 			if targetIP != nil {
-				dnsInfo = "无需 DNS 解析 (IP 直访)"
+				dnsInfo = "无需 DNS 解析 / IP 直访"
 			}
 			writeJSON(w, http.StatusOK, RouteSimulateResponse{
 				OK:           true,
@@ -350,8 +350,8 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 				ParsedPort:   port,
 				AppLabel:     appLabel,
 				Category:     "direct",
-				MatchedStage: "强制直连应用与进程 (Priority 0)",
-				MatchedRule:  fmt.Sprintf("强制直连项: %s (%s)", entry.AppName, entry.AppPath),
+				MatchedStage: "强制直连应用与进程 — Priority 0",
+				MatchedRule:  fmt.Sprintf("强制直连项: %s — %s", entry.AppName, entry.AppPath),
 				DNSPath:      dnsInfo,
 				ExitHop:      directExit,
 				Chain:        buildChain(appLabel, "跳过 TUN 与全部代理", directExit, fmt.Sprintf("%s:%d", host, port)),
@@ -369,7 +369,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 			ParsedPort:   port,
 			AppLabel:     appLabel,
 			Category:     "direct",
-			MatchedStage: "本机与局域网直通 (Priority 0)",
+			MatchedStage: "本机与局域网直通 — Priority 0",
 			MatchedRule:  "ip_is_private / localhost",
 			DNSPath:      "本地解析 / IP 直访",
 			ExitHop:      directExit,
@@ -385,7 +385,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 			ParsedPort:   port,
 			AppLabel:     appLabel,
 			Category:     "direct",
-			MatchedStage: "过滤与不代理池 (Priority 0)",
+			MatchedStage: "过滤与不代理池 — Priority 0",
 			MatchedRule:  "不代理池域名匹配",
 			DNSPath:      directDNS,
 			ExitHop:      directExit,
@@ -403,9 +403,9 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 					ParsedPort:   port,
 					AppLabel:     appLabel,
 					Category:     "direct",
-					MatchedStage: "过滤与不代理池 (Priority 0)",
+					MatchedStage: "过滤与不代理池 — Priority 0",
 					MatchedRule:  "不代理池网段 " + cidr,
-					DNSPath:      "无需 DNS 解析 (IP 直访)",
+					DNSPath:      "无需 DNS 解析 / IP 直访",
 					ExitHop:      directExit,
 					Chain:        buildChain(appLabel, directExit, fmt.Sprintf("%s:%d", host, port)),
 				})
@@ -422,12 +422,12 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	buildResidentialDecision := func(stage, ruleDesc, primaryID, backupID, failMode string) RouteSimulateResponse {
 		effFail := model.EffectiveSeriesFailMode(failMode)
 		candidates := s.disp.ResolveResidentialCandidates(proxyByID, primaryID, backupID)
-		policyText := "严格防泄漏熔断 (不可达时阻断，绝不泄漏真实 IP)"
+		policyText := "严格防泄漏熔断：不可达时阻断，绝不泄漏真实 IP"
 		if backupP, okB := proxyByID[backupID]; okB && backupID != primaryID {
 			if effFail == model.SeriesFailModeFallbackProxy {
-				policyText = fmt.Sprintf("主备自动切换 (备用: %s)，均故障时回退常规代理", backupP.Name)
+				policyText = fmt.Sprintf("主备自动切换 / 备用 %s，均故障时回退常规代理", backupP.Name)
 			} else {
-				policyText = fmt.Sprintf("主备自动切换 (备用: %s) + 防泄漏熔断", backupP.Name)
+				policyText = fmt.Sprintf("主备自动切换 / 备用 %s + 防泄漏熔断", backupP.Name)
 			}
 		} else if effFail == model.SeriesFailModeFallbackProxy {
 			policyText = "节点故障时允许回退常规代理"
@@ -443,8 +443,8 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 					AppLabel:     appLabel,
 					Category:     "proxy",
 					MatchedStage: stage,
-					MatchedRule:  ruleDesc + " (家宽节点未就绪，已按策略回退常规代理)",
-					DNSPath:      "代理远端 DNS (1.1.1.1)",
+					MatchedRule:  ruleDesc + " — 家宽节点未就绪，已按策略回退常规代理",
+					DNSPath:      "代理远端 DNS / 1.1.1.1",
 					ExitHop:      clashExitLabel,
 					FailPolicy:   policyText,
 					Chain:        buildChain(appLabel, clashExitLabel, fmt.Sprintf("%s:%d", host, port)),
@@ -459,8 +459,8 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 				Category:     "reject",
 				MatchedStage: stage,
 				MatchedRule:  ruleDesc,
-				DNSPath:      "已阻断 (REFUSED)",
-				ExitHop:      "防泄漏熔断阻断 (家宽出口不可用)",
+				DNSPath:      "已阻断 / REFUSED",
+				ExitHop:      "防泄漏熔断阻断：家宽出口不可用",
 				FailPolicy:   policyText,
 				Chain:        buildChain(appLabel, "防泄漏熔断阻断"),
 			}
@@ -470,18 +470,18 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		exitDesc := "家宽出口: " + chosen.Name
 		if chosen.LastExitIP != "" {
 			if chosen.LastCountry != "" {
-				exitDesc = fmt.Sprintf("家宽出口: %s (%s %s)", chosen.Name, chosen.LastCountry, chosen.LastExitIP)
+				exitDesc = fmt.Sprintf("家宽出口: %s / %s %s", chosen.Name, chosen.LastCountry, chosen.LastExitIP)
 			} else {
-				exitDesc = fmt.Sprintf("家宽出口: %s (%s)", chosen.Name, chosen.LastExitIP)
+				exitDesc = fmt.Sprintf("家宽出口: %s / %s", chosen.Name, chosen.LastExitIP)
 			}
 		}
 		if primaryID != "" && chosen.ID != primaryID {
 			exitDesc += " [备用容灾生效中]"
 		}
 		transitHop := describeResidentialTransitHop(chosen, cfg, activeClashName, physNIC)
-		dnsHop := fmt.Sprintf("家宽远端 DNS (1.1.1.1 经 %s)", chosen.Name)
+		dnsHop := fmt.Sprintf("家宽远端 DNS / 1.1.1.1 经 %s", chosen.Name)
 		if targetIP != nil {
-			dnsHop = "无需 DNS 解析 (IP 直访)"
+			dnsHop = "无需 DNS 解析 / IP 直访"
 		}
 		return RouteSimulateResponse{
 			OK:           true,
@@ -505,7 +505,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		if model.EffectiveResidentialMode(cfg) == model.ResidentialModeGlobal {
 			priID, bakID, failMode, _ := model.ResolveGlobalResidentialSelection(cfg)
 			writeJSON(w, http.StatusOK, buildResidentialDecision(
-				"全局家宽锁定 (Priority 1)",
+				"全局家宽锁定 — Priority 1",
 				"全机流量统一走指定家宽出口",
 				priID, bakID, failMode,
 			))
@@ -534,7 +534,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 								ParsedPort:   port,
 								AppLabel:     appLabel,
 								Category:     "direct",
-								MatchedStage: "家宽关联应用大陆域名直连保护 (Priority 1a)",
+								MatchedStage: "家宽关联应用大陆域名直连保护 — Priority 1a",
 								MatchedRule:  fmt.Sprintf("模板「%s」关联应用访问大陆/直连域名豁免", r.AppName),
 								DNSPath:      directDNS,
 								ExitHop:      directExit,
@@ -544,8 +544,8 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 					writeJSON(w, http.StatusOK, buildResidentialDecision(
-						"家宽模板应用锁定 (Priority 1a)",
-						fmt.Sprintf("模板「%s」关联应用 (%s)", r.AppName, r.AppPath),
+						"家宽模板应用锁定 — Priority 1a",
+						fmt.Sprintf("模板「%s」关联应用 — %s", r.AppName, r.AppPath),
 						r.ProxyID, r.BackupProxyID, r.FailMode,
 					))
 					return
@@ -557,7 +557,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		if targetIP == nil {
 			if matched, grp := model.MatchDomain(host, domGroups); matched {
 				writeJSON(w, http.StatusOK, buildResidentialDecision(
-					"家宽模板域名分流 (Priority 1b)",
+					"家宽模板域名分流 — Priority 1b",
 					fmt.Sprintf("模板「%s」域名集合匹配", grp.SeriesName),
 					grp.ProxyID, grp.BackupProxyID, grp.FailMode,
 				))
@@ -571,7 +571,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	if !clashActive {
 		dnsInfo := directDNS
 		if targetIP != nil {
-			dnsInfo = "无需 DNS 解析 (IP 直访)"
+			dnsInfo = "无需 DNS 解析 / IP 直访"
 		}
 		writeJSON(w, http.StatusOK, RouteSimulateResponse{
 			OK:           true,
@@ -593,7 +593,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	case "direct":
 		dnsInfo := directDNS
 		if targetIP != nil {
-			dnsInfo = "无需 DNS 解析 (IP 直访)"
+			dnsInfo = "无需 DNS 解析 / IP 直访"
 		}
 		writeJSON(w, http.StatusOK, RouteSimulateResponse{
 			OK:           true,
@@ -602,7 +602,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 			ParsedPort:   port,
 			AppLabel:     appLabel,
 			Category:     "direct",
-			MatchedStage: "常规代理 (直连模式)",
+			MatchedStage: "常规代理 — 直连模式",
 			MatchedRule:  "全局直连模式",
 			DNSPath:      dnsInfo,
 			ExitHop:      directExit,
@@ -611,9 +611,9 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		return
 
 	case "global":
-		dnsInfo := "代理远端 DNS (1.1.1.1)"
+		dnsInfo := "代理远端 DNS / 1.1.1.1"
 		if targetIP != nil {
-			dnsInfo = "无需 DNS 解析 (IP 直访)"
+			dnsInfo = "无需 DNS 解析 / IP 直访"
 		}
 		writeJSON(w, http.StatusOK, RouteSimulateResponse{
 			OK:           true,
@@ -622,7 +622,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 			ParsedPort:   port,
 			AppLabel:     appLabel,
 			Category:     "proxy",
-			MatchedStage: "常规代理 (全局模式)",
+			MatchedStage: "常规代理 — 全局模式",
 			MatchedRule:  "GLOBAL -> PROXY",
 			DNSPath:      dnsInfo,
 			ExitHop:      clashExitLabel,
@@ -637,7 +637,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		case "direct":
 			dnsInfo := directDNS
 			if targetIP != nil {
-				dnsInfo = "无需 DNS 解析 (IP 直访)"
+				dnsInfo = "无需 DNS 解析 / IP 直访"
 			}
 			writeJSON(w, http.StatusOK, RouteSimulateResponse{
 				OK:           true,
@@ -664,16 +664,16 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 				MatchedStage: stage,
 				MatchedRule:  ruleText + " -> REJECT",
 				DNSPath:      "已拦截",
-				ExitHop:      "规则拦截 (REJECT)",
+				ExitHop:      "规则拦截 / REJECT",
 				ResolvedIPs:  resolvedIPs,
-				Chain:        buildChain(appLabel, "规则拦截 (REJECT)"),
+				Chain:        buildChain(appLabel, "规则拦截 / REJECT"),
 			})
 		default:
-			dnsInfo := "代理远端 DNS (1.1.1.1)"
+			dnsInfo := "代理远端 DNS / 1.1.1.1"
 			if len(resolvedIPs) > 0 {
-				dnsInfo = fmt.Sprintf("%s (解析 IP 非大陆，转交代理)", directDNS)
+				dnsInfo = fmt.Sprintf("%s — 解析 IP 非大陆，转交代理", directDNS)
 			} else if targetIP != nil {
-				dnsInfo = "无需 DNS 解析 (IP 直访)"
+				dnsInfo = "无需 DNS 解析 / IP 直访"
 			}
 			writeJSON(w, http.StatusOK, RouteSimulateResponse{
 				OK:           true,
@@ -743,7 +743,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 
 	// 2a. Prepend Custom Rules
 	if rDesc, act, ok := evalCustomList(false); ok {
-		respondClashAction("自定义前置规则 (Priority 2a)", rDesc, act, nil)
+		respondClashAction("自定义前置规则 — Priority 2a", rDesc, act, nil)
 		return
 	}
 
@@ -753,21 +753,21 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		if targetIP == nil {
 			for _, d := range ch.Domain {
 				if hCanon == model.CanonicalHostFast(d) {
-					respondClashAction("订阅分流规则 (Priority 2b)", "DOMAIN,"+d, ch.Action, nil)
+					respondClashAction("订阅分流规则 — Priority 2b", "DOMAIN,"+d, ch.Action, nil)
 					return
 				}
 			}
 			for _, sfx := range ch.Suffix {
 				asfx := model.CanonicalHostFast(sfx)
 				if hCanon == asfx || strings.HasSuffix(hCanon, "."+asfx) {
-					respondClashAction("订阅分流规则 (Priority 2b)", "DOMAIN-SUFFIX,"+sfx, ch.Action, nil)
+					respondClashAction("订阅分流规则 — Priority 2b", "DOMAIN-SUFFIX,"+sfx, ch.Action, nil)
 					return
 				}
 			}
 			for _, kw := range ch.Keyword {
 				for _, wkw := range model.ExpandKeywordForWire(kw) {
 					if wkw != "" && (strings.Contains(hCanon, wkw) || strings.Contains(host, wkw)) {
-						respondClashAction("订阅分流规则 (Priority 2b)", "DOMAIN-KEYWORD,"+kw, ch.Action, nil)
+						respondClashAction("订阅分流规则 — Priority 2b", "DOMAIN-KEYWORD,"+kw, ch.Action, nil)
 						return
 					}
 				}
@@ -776,7 +776,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		if targetIP != nil {
 			for _, cidr := range ch.IPCIDR {
 				if _, ipNet, cErr := net.ParseCIDR(cidr); cErr == nil && ipNet.Contains(targetIP) {
-					respondClashAction("订阅分流规则 (Priority 2b)", "IP-CIDR,"+cidr, ch.Action, nil)
+					respondClashAction("订阅分流规则 — Priority 2b", "IP-CIDR,"+cidr, ch.Action, nil)
 					return
 				}
 			}
@@ -785,7 +785,7 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 
 	// 2c. Append Custom Rules
 	if rDesc, act, ok := evalCustomList(true); ok {
-		respondClashAction("自定义后置规则 (Priority 2c)", rDesc, act, nil)
+		respondClashAction("自定义后置规则 — Priority 2c", rDesc, act, nil)
 		return
 	}
 
@@ -793,21 +793,21 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	if targetIP == nil {
 		cnList := model.EffectiveCNDomains(cfg.Clash)
 		if model.MatchCNDomain(host, cnList) {
-			respondClashAction("大陆域名直连库 (Priority 2d)", "CN-DOMAIN-SUFFIX", "direct", nil)
+			respondClashAction("大陆域名直连库 — Priority 2d", "CN-DOMAIN-SUFFIX", "direct", nil)
 			return
 		}
 		if rx, err := regexp.Compile(model.ChineseHanziPunycodeRegex); err == nil && rx.MatchString(hCanon) {
-			respondClashAction("中文汉字域名直连 (Priority 2d)", "CHINESE-IDN", "direct", nil)
+			respondClashAction("中文汉字域名直连 — Priority 2d", "CHINESE-IDN", "direct", nil)
 			return
 		}
 		if !cfg.Clash.CNDomainsCustomized {
 			if ok, detail := singbox.MatchEmbeddedGeosite(s.sb.BinPath(), "geosite-cn", host); ok {
-				respondClashAction("内置大陆站点库 geosite-cn (Priority 2d)", detail, "direct", nil)
+				respondClashAction("内置大陆站点库 geosite-cn — Priority 2d", detail, "direct", nil)
 				return
 			}
 		}
 		if ok, detail := singbox.MatchEmbeddedGeosite(s.sb.BinPath(), "geosite-noncn", host); ok {
-			respondClashAction("内置海外站点库 geosite-noncn (Priority 2d)", detail, "proxy", nil)
+			respondClashAction("内置海外站点库 geosite-noncn — Priority 2d", detail, "proxy", nil)
 			return
 		}
 	}
@@ -815,10 +815,10 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	// 2e. Direct IP or Unlisted Domain -> Domestic DNS Resolve + Complete GEOIP-CN Table
 	if targetIP != nil {
 		if singbox.IsBuiltInCNIPv4(targetIP) {
-			respondClashAction("大陆 IP 归属库 geoip-cn (Priority 2e)", "GEOIP,CN ("+targetIP.String()+")", "direct", []string{targetIP.String()})
+			respondClashAction("大陆 IP 归属库 geoip-cn — Priority 2e", "GEOIP,CN / "+targetIP.String(), "direct", []string{targetIP.String()})
 			return
 		}
-		respondClashAction("未命中直连规则 -> 兜底代理 (Priority 2f)", "MATCH", "proxy", []string{targetIP.String()})
+		respondClashAction("未命中直连规则 -> 兜底代理 — Priority 2f", "MATCH", "proxy", []string{targetIP.String()})
 		return
 	}
 
@@ -879,10 +879,10 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if anyCNIP {
-		respondClashAction("国内 DNS 解析命中大陆 IP 库 geoip-cn (Priority 2e)", "GEOIP,CN ("+resolvedV4[0]+")", "direct", resolvedV4)
+		respondClashAction("国内 DNS 解析命中大陆 IP 库 geoip-cn — Priority 2e", "GEOIP,CN / "+resolvedV4[0], "direct", resolvedV4)
 		return
 	}
-	respondClashAction("未命中直连规则 -> 兜底代理 (Priority 2f)", "MATCH", "proxy", resolvedV4)
+	respondClashAction("未命中直连规则 -> 兜底代理 — Priority 2f", "MATCH", "proxy", resolvedV4)
 }
 
 func matchPortSpec(port int, spec string) bool {

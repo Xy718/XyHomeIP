@@ -1471,7 +1471,7 @@ append-rules:
 	assertItem(0, "DOMAIN", "top.example.com", "REJECT", "prepend")
 	assertItem(1, "DOMAIN-SUFFIX", "sub-rule.org", "PROXY", "subscription")
 	assertItem(2, "DST-PORT", "8080", "DIRECT", "append")
-	assertItem(3, "DOMAIN-SUFFIX", fmt.Sprintf("CN Domains + GeoSite-CN (大陆全量域名库 9680+ 条, 核心 %d 条)", len(model.DefaultCNDomainSuffixes)), "DIRECT", "builtin")
+	assertItem(3, "DOMAIN-SUFFIX", fmt.Sprintf("CN Domains + GeoSite-CN — 大陆全量域名库 9680+ 条，核心 %d 条", len(model.DefaultCNDomainSuffixes)), "DIRECT", "builtin")
 	assertItem(4, "GEOIP", "CN", "DIRECT", "builtin")
 	assertItem(5, "MATCH", "*", "PROXY", "builtin")
 
@@ -5730,7 +5730,7 @@ proxies:
 			wantType:    "https",
 			wantServer:  "223.5.5.5",
 			wantPort:    443,
-			wantSummary: "223.5.5.5 (DoH)",
+			wantSummary: "223.5.5.5 / DoH",
 		},
 		{
 			name:        "auto-captive-fallback-to-dhcp",
@@ -5740,7 +5740,7 @@ proxies:
 			wantType:    "udp",
 			wantServer:  "192.168.0.1",
 			wantPort:    53,
-			wantSummary: "192.168.0.1 (系统)",
+			wantSummary: "192.168.0.1 / 系统",
 		},
 		{
 			name:        "doh-pinned-ignores-unreachable",
@@ -5750,7 +5750,7 @@ proxies:
 			wantType:    "https",
 			wantServer:  "223.5.5.5",
 			wantPort:    443,
-			wantSummary: "223.5.5.5 (DoH)",
+			wantSummary: "223.5.5.5 / DoH",
 		},
 		{
 			name:        "system-uses-physical-dns",
@@ -5760,7 +5760,7 @@ proxies:
 			wantType:    "udp",
 			wantServer:  "10.20.30.1",
 			wantPort:    53,
-			wantSummary: "10.20.30.1 (系统)",
+			wantSummary: "10.20.30.1 / 系统",
 		},
 		{
 			name:        "system-empty-fallback-udp",
@@ -5770,7 +5770,7 @@ proxies:
 			wantType:    "udp",
 			wantServer:  "223.5.5.5",
 			wantPort:    53,
-			wantSummary: "223.5.5.5 (UDP)",
+			wantSummary: "223.5.5.5 / UDP",
 		},
 	}
 

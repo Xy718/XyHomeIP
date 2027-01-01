@@ -97,22 +97,22 @@ func ClassifyASNAndOrg(asn, isp, org, upstreamType string, apiHosting, apiProxy,
 	switch {
 	case apiHosting || uType == "hosting" || (matchedHostingKw && !matchedISPKw):
 		if apiProxy {
-			return "hosting", "risk", "机房托管 / 公开代理特征（高风控风险）"
+			return "hosting", "risk", "机房托管 / 公开代理特征 — 高风控风险"
 		}
-		return "hosting", "risk", "机房 / 云服务器 ASN（非原生家宽）"
+		return "hosting", "risk", "机房 / 云服务器 ASN — 非原生家宽"
 
 	case apiMobile || matchedMobileKw:
 		return "cellular", "clean", "原生移动蜂窝网络 ISP"
 
 	case uType == "isp" || matchedISPKw:
 		if apiProxy {
-			return "isp", "normal", "住宅宽带运营商（含共享代理标记）"
+			return "isp", "normal", "住宅宽带运营商 — 含共享代理标记"
 		}
 		return "isp", "clean", "原生住宅宽带 ISP"
 
 	case uType == "business" || uType == "education" || uType == "government":
 		if apiProxy {
-			return "business", "risk", "企业网络（含公开代理标记）"
+			return "business", "risk", "企业网络 — 含公开代理标记"
 		}
 		return "business", "normal", "商业 / 机构专线网络"
 
@@ -182,7 +182,7 @@ func AuditResidentialPurity(ctx context.Context, localPort int, hasTransit bool)
 	if err != nil {
 		out.IPType = "unknown"
 		out.PurityGrade = "normal"
-		out.Summary = "出口连通正常（元数据客户端初始化失败）"
+		out.Summary = "出口连通正常，元数据客户端初始化失败"
 		return out
 	}
 	defer cleanup()
@@ -237,12 +237,12 @@ func AuditResidentialPurity(ctx context.Context, localPort int, hasTransit bool)
 		consistent := out.Country == "" || strings.EqualFold(out.Country, dnsCC)
 		out.DNSConsistent = &consistent
 		if !consistent {
-			summary += fmt.Sprintf("，DNS 出口偏移 (%s)", dnsCC)
+			summary += fmt.Sprintf("，DNS 出口偏移 / %s", dnsCC)
 			if out.PurityGrade == "clean" {
 				out.PurityGrade = "normal"
 			}
 		} else {
-			summary += fmt.Sprintf("，DNS 出口一致 (%s)", dnsCC)
+			summary += fmt.Sprintf("，DNS 出口一致 / %s", dnsCC)
 		}
 	}
 	out.Summary = summary

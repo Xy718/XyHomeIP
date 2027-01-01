@@ -16,3 +16,33 @@ if [ "$CUR_NAME" != "$WANT_NAME" ] || [ "$CUR_EMAIL" != "$WANT_EMAIL" ] || \
   echo "Current committer: '$COMMITTER_NAME <$COMMITTER_EMAIL>'" >&2
   exit 1
 fi
+
+# Block sensitive files & accidental credential/signing leaks before commit
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACM)"
+if [ -n "$STAGED_FILES" ]; then
+  for f in $STAGED_FILES; do
+    case "$f" in
+      *.mobileprovision|*.provisionprofile|*.p12|*.pfx|*.key|*.pem|*.cer|*.ovpn|*.local.env|*/signing.local.env|.env|.env.*|*api.token|*config.local.json)
+        case "$f" in
+          *.env.example) ;;
+          *)
+            echo "Error: refusing to commit sensitive file '$f'" >&2
+            exit 1
+            ;;
+        esac
+        ;;
+    esac
+  done
+
+  ADDED_LINES="$(git diff --cached -U0 | grep '^+' | grep -v '^+++')" || true
+  if [ -n "$ADDED_LINES" ]; then
+    if printf '%s\n' "$ADDED_LINES" | grep -Eq 'ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|-----BEGIN (RSA |EC |OPENSSH |ENCRYPTED )?PRIVATE KEY-----'; then
+      echo "Error: detected private key or GitHub token in staged diff" >&2
+      exit 1
+    fi
+    if printf '%s\n' "$ADDED_LINES" | grep -Eiq '[0-9]{6,}@qq\.com'; then
+      echo "Error: detected personal email address in staged diff" >&2
+      exit 1
+    fi
+  fi
+fi

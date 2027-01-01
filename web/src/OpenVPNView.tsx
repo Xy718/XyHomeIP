@@ -52,6 +52,7 @@ export interface OpenVPNViewProps {
   runtimeStatus?: OpenVPNRuntimeStatus;
   privileged: boolean;
   isWindows: boolean;
+  isIOS?: boolean;
   api: <T = unknown>(path: string, method?: string, body?: unknown) => Promise<T>;
   refreshStatus: () => Promise<void>;
   requestPrivilege: () => void;
@@ -72,6 +73,7 @@ export function OpenVPNView({
   runtimeStatus,
   privileged,
   isWindows,
+  isIOS = false,
   api,
   refreshStatus,
   requestPrivilege,
@@ -393,13 +395,15 @@ export function OpenVPNView({
           <div className="flex min-w-0 items-center gap-2 text-xs text-amber-800 dark:text-amber-300">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span className="truncate">
-              {isWindows
-                ? "专网虚拟网卡与系统路由表需要管理员模式才能接管"
-                : "专网虚拟网卡与 Split-DNS 路由需要完成系统授权后生效"}
+              {isIOS
+                ? "专网白名单分流与内网绕行保护需要授权 VPN 隧道后生效"
+                : isWindows
+                  ? "专网虚拟网卡与系统路由表需要管理员模式才能接管"
+                  : "专网虚拟网卡与 Split-DNS 路由需要完成系统授权后生效"}
             </span>
           </div>
           <Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={requestPrivilege}>
-            {isWindows ? "启用管理员" : "开启授权"}
+            {isIOS ? "授权隧道" : isWindows ? "启用管理员" : "开启授权"}
           </Button>
         </div>
       )}
