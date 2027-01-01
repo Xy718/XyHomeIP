@@ -210,8 +210,8 @@ jobs:
           cat <<EOF > "$NOTES_FILE"
           ### XyHomeIP ${TAG} 双平台正式发布（内置 \`traffic-box v1.0.8\`、\`sing-box v1.13.19\` 与 \`OpenVPN 2.6.12\`）
 
-          - **内置内网专网模块（OpenVPN）**：无需额外安装或运行外部 OpenVPN 客户端，直接拖入或一键识别导入 \`.ovpn\` 配置即可连接办公内网；自动解析服务端推送的内网网段、公网 \`/32\` 白名单路由与内部 DNS（macOS \`/etc/resolver\` 与 Windows NRPT Split-DNS），以最高优先级（Priority 0）与家宽分流及常规代理无感共存。
-          - **全局家宽模式（100% 流量锁定家宽出口）**：「家宽分流」与双端系统托盘新增「全局家宽模式」，开启后除本机回环、局域网、不代理池与内网专网路由外，全机流量（含大陆站点与直连 IP）统一锁定走所选家宽节点，完整支持主备家宽自动容灾与防泄漏熔断。
+          - **修复 macOS 高并发测速连接失败（提升 \`RLIMIT_NOFILE\` 句柄上限）**：在守护进程 \`xyhomeipd\` 启动及子进程拉起阶段显式调用 \`syscall.Setrlimit\` 将文件描述符软上限提升至 \`65536+\`，并在 macOS \`LaunchDaemon\` 配置中补齐 \`SoftResourceLimits\` / \`HardResourceLimits\`（\`NumberOfFiles = 65536\`），彻底解决 Go 子进程默认还原 \`256\` 句柄上限导致 Rust \`traffic-box\` 在测速网等多线程高并发场景下触发 \`Too many open files (os error 24)\` 的问题。
+          - **过滤本机句柄压力日志防误熔断**：日志健康巡检忽略本机 \`Too many open files\` 系统资源报错，避免极端并发压力下误将正常上游节点标记隔离。
           EOF
 
           ASSETS=(

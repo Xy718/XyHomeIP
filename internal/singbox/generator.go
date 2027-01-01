@@ -2810,6 +2810,7 @@ func (m *Manager) startAndVerifyWithOptionsLocked(raw []byte, newHash string, cf
 	m.fixOwnerLocked(m.cfgPath)
 	checkCmd := exec.Command(desiredBin, "--disable-color", "check", "-c", m.cfgPath)
 	netenv.HideSubprocessWindow(checkCmd)
+	configureSingBoxCmdPlatform(checkCmd)
 	if out, err := checkCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s 配置校验失败: %s (%w)", desiredCore, strings.TrimSpace(stripANSI(string(out))), err)
 	}
@@ -3637,6 +3638,7 @@ func AutoMatchTransit(ctx context.Context, binPath, physNIC string, proxy model.
 
 	proc := exec.CommandContext(ctx, binPath, "run", "-c", cfgFile)
 	netenv.HideSubprocessWindow(proc)
+	configureSingBoxCmdPlatform(proc)
 	if err := proc.Start(); err != nil {
 		return AutoMatchResult{}, fmt.Errorf("启动临时测速内核失败: %w", err)
 	}
@@ -3862,6 +3864,7 @@ func testClashNodeBatch(ctx context.Context, binPath, physNIC string, batch []mo
 
 	proc := exec.CommandContext(ctx, binPath, "run", "-c", cfgFile)
 	netenv.HideSubprocessWindow(proc)
+	configureSingBoxCmdPlatform(proc)
 	if err := proc.Start(); err != nil {
 		return outMap, fmt.Errorf("启动测速内核失败: %w", err)
 	}
@@ -4771,7 +4774,8 @@ func ParseSingBoxOutboundErrorLine(line string) (OutboundErrorEvent, bool) {
 		strings.Contains(lr, "context canceled") ||
 		strings.Contains(lr, "use of closed network connection") ||
 		strings.Contains(lr, "broken pipe") ||
-		strings.Contains(lr, "operation was canceled") {
+		strings.Contains(lr, "operation was canceled") ||
+		strings.Contains(lr, "too many open files") {
 		return OutboundErrorEvent{}, false
 	}
 
@@ -4964,6 +4968,7 @@ func EvaluateOptimalClashTransit(ctx context.Context, binPath, physNIC string, p
 
 	proc := exec.CommandContext(ctx, binPath, "run", "-c", cfgFile)
 	netenv.HideSubprocessWindow(proc)
+	configureSingBoxCmdPlatform(proc)
 	if err := proc.Start(); err != nil {
 		return OptimalTransitDecision{}, fmt.Errorf("启动优选测速内核失败: %w", err)
 	}

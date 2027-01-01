@@ -14,6 +14,7 @@ import (
 	"xy-home-ip/internal/daemon"
 	"xy-home-ip/internal/model"
 	"xy-home-ip/internal/netenv"
+	"xy-home-ip/internal/singbox"
 )
 
 func requestGracefulDaemonShutdown(listenAddr, token string) {
@@ -82,6 +83,8 @@ func main() {
 		waitPortHandoff = flag.Bool("wait-port-handoff", false, "Wait briefly for previous daemon instance to release port")
 	)
 	flag.Parse()
+
+	_, _ = singbox.EnsureOpenFileLimit()
 
 	closeLog := initPlatformLogging(*configDir)
 	defer closeLog()

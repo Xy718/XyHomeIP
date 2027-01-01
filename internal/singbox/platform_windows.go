@@ -51,6 +51,10 @@ type spDevInfoData struct {
 // Compile-time ABI check: Win64 SP_DEVINFO_DATA must be exactly 32 bytes.
 var _ [32]byte = [unsafe.Sizeof(spDevInfoData{})]byte{}
 
+func EnsureOpenFileLimit() (uint64, error) {
+	return 0, nil
+}
+
 var guidDevClassNet = winGUID{
 	Data1: 0x4d36e972,
 	Data2: 0xe325,
