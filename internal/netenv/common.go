@@ -30,15 +30,18 @@ type SystemProxyState struct {
 	SOCKSPort int    `json:"socks_port,omitempty"`
 }
 
-// VPNTunnelInfo describes an active corporate/third-party VPN or SD-WAN tunnel interface
-// along with its owner process/adapter name, routes, and Split-DNS.
+// VPNTunnelInfo describes an active corporate/third-party VPN, SD-WAN, or XyHomeIP-managed
+// intranet tunnel (OpenVPN, WireGuard userspace netstack, or SSH Bastion) along with its routes and Split-DNS.
 type VPNTunnelInfo struct {
-	Interface  string   `json:"interface"`
-	OwnerName  string   `json:"owner_name,omitempty"`
-	OwnerPath  string   `json:"owner_path,omitempty"`
-	Routes     []string `json:"routes,omitempty"`
-	DNSServers []string `json:"dns_servers,omitempty"`
-	DNSDomains []string `json:"dns_domains,omitempty"`
+	Interface      string   `json:"interface"`
+	Protocol       string   `json:"protocol,omitempty"` // "openvpn" | "wireguard" | "ssh" | "external"
+	OwnerName      string   `json:"owner_name,omitempty"`
+	OwnerPath      string   `json:"owner_path,omitempty"`
+	LocalSOCKSPort int      `json:"local_socks_port,omitempty"`
+	LocalDNSPort   int      `json:"local_dns_port,omitempty"`
+	Routes         []string `json:"routes,omitempty"`
+	DNSServers     []string `json:"dns_servers,omitempty"`
+	DNSDomains     []string `json:"dns_domains,omitempty"`
 }
 
 type EnvironmentSnapshot struct {
@@ -61,11 +64,15 @@ type DiscoveredApp struct {
 	Path string
 }
 
-// HasSplitDNSVPNTunnels reports whether any active VPN tunnel configures its own DNS servers
-// or search domains (requiring Split-DNS exemptions). Pure L3 virtual LAN adapters without DNS
-// (such as Radmin VPN, ZeroTier, or Hamachi) return false so strict DNS/IPv6 leak protection stays active.
+// HasSplitDNSVPNTunnels reports whether any active OS-adapter VPN tunnel configures its own DNS servers
+// or search domains (requiring Split-DNS exemptions on non-TUN interfaces). Pure L3 virtual LAN adapters without DNS
+// (such as Radmin VPN, ZeroTier, or Hamachi) and userspace loopback tunnels (WireGuard netstack / SSH Bastion)
+// return false so strict DNS/IPv6 leak protection stays active.
 func HasSplitDNSVPNTunnels(tunnels []VPNTunnelInfo) bool {
 	for _, vt := range tunnels {
+		if vt.LocalSOCKSPort > 0 {
+			continue
+		}
 		for _, s := range vt.DNSServers {
 			if strings.TrimSpace(s) != "" {
 				return true

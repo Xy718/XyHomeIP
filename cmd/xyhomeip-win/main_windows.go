@@ -26,7 +26,7 @@ import (
 	"xy-home-ip/internal/procmap"
 )
 
-var appVersion = "1.0.10"
+var appVersion = "1.0.11"
 
 const (
 	wmDestroy        = 0x0002
@@ -1636,6 +1636,7 @@ func (st *trayAppState) removeTrayIcon() {
 type trayOvpnProfileItem struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
+	Type   string `json:"type"`
 	Server string `json:"server"`
 }
 
@@ -1660,6 +1661,7 @@ type trayLiveState struct {
 	ClashActiveNode     string                `json:"clash_active_node"`
 	SetSystemProxy      bool                  `json:"set_system_proxy"`
 	OvpnEnabled         bool                  `json:"ovpn_enabled"`
+	OvpnProtocol        string                `json:"ovpn_protocol"`
 	OvpnState           string                `json:"ovpn_state"`
 	OvpnActiveID        string                `json:"ovpn_active_id"`
 	OvpnActiveName      string                `json:"ovpn_active_name"`
@@ -1808,21 +1810,28 @@ func (st *trayAppState) showContextMenu() {
 		appendTo(hMenu, mfString|mfGrayed, 0, clashLine)
 		appendTo(hMenu, mfString|mfGrayed, 0, resLine)
 		if live.OvpnProfileCount > 0 || live.OvpnEnabled {
+			protoZh := "OpenVPN"
+			switch strings.ToLower(strings.TrimSpace(live.OvpnProtocol)) {
+			case "wireguard":
+				protoZh = "WireGuard"
+			case "ssh":
+				protoZh = "SSH 跳板"
+			}
 			ovpnLine := "内网专网: 已关闭"
 			if live.OvpnEnabled {
 				switch live.OvpnState {
 				case "connected":
 					if live.OvpnVirtualIP != "" {
-						ovpnLine = fmt.Sprintf("内网专网: 已连接 / %s", live.OvpnVirtualIP)
+						ovpnLine = fmt.Sprintf("内网专网: %s / %s", protoZh, live.OvpnVirtualIP)
 					} else if live.OvpnActiveName != "" {
-						ovpnLine = fmt.Sprintf("内网专网: 已连接 / %s", live.OvpnActiveName)
+						ovpnLine = fmt.Sprintf("内网专网: %s / %s", protoZh, live.OvpnActiveName)
 					} else {
-						ovpnLine = "内网专网: 已连接"
+						ovpnLine = fmt.Sprintf("内网专网: %s / 已连接", protoZh)
 					}
 				case "connecting", "reconnecting":
-					ovpnLine = "内网专网: 连接中"
+					ovpnLine = fmt.Sprintf("内网专网: %s / 连接中", protoZh)
 				case "auth_failed", "error":
-					ovpnLine = "内网专网: 连接异常"
+					ovpnLine = fmt.Sprintf("内网专网: %s / 连接异常", protoZh)
 				}
 			}
 			appendTo(hMenu, mfString|mfGrayed, 0, ovpnLine)
@@ -1907,11 +1916,12 @@ func (st *trayAppState) showContextMenu() {
 		appendTo(hMenu, mfString|mfPopup, hResModeSub, "家宽分流模式")
 	}
 
+	ovpnNeedsPriv := strings.EqualFold(live.OvpnProtocol, "openvpn") || strings.TrimSpace(live.OvpnProtocol) == ""
 	ovpnFlags := baseFlag
 	ovpnLabel := "内网专网连接"
 	if live.OvpnProfileCount == 0 {
-		ovpnLabel = "内网专网连接 / 待导入"
-	} else if !st.daemonPrivileged.Load() {
+		ovpnLabel = "内网专网连接 / 待添加"
+	} else if ovpnNeedsPriv && !st.daemonPrivileged.Load() {
 		ovpnLabel = "内网专网连接 / 需管理员权限"
 	} else if live.OvpnEnabled {
 		ovpnFlags |= mfChecked
@@ -1928,16 +1938,24 @@ func (st *trayAppState) showContextMenu() {
 				}
 				st.ovpnMenuIDs = append(st.ovpnMenuIDs, p.ID)
 				pf := baseFlag
-				if !st.daemonPrivileged.Load() {
+				itemNeedsPriv := strings.EqualFold(p.Type, "openvpn") || strings.TrimSpace(p.Type) == ""
+				if itemNeedsPriv && !st.daemonPrivileged.Load() {
 					pf |= mfGrayed
 				}
 				if p.ID == live.OvpnActiveID {
 					pf |= mfChecked
 				}
-				lbl := p.Name
-				if lbl == "" {
-					lbl = p.ID
+				pTag := "OpenVPN"
+				if strings.EqualFold(p.Type, "wireguard") {
+					pTag = "WireGuard"
+				} else if strings.EqualFold(p.Type, "ssh") {
+					pTag = "SSH"
 				}
+				name := p.Name
+				if name == "" {
+					name = p.ID
+				}
+				lbl := fmt.Sprintf("%s / %s", pTag, name)
 				appendTo(hOvpnSub, pf, uintptr(cmdOvpnProfBase+idx), lbl)
 			}
 			appendTo(hMenu, mfString|mfPopup, hOvpnSub, "切换专网配置")
@@ -2315,9 +2333,10 @@ func wndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			app.postDaemonActionAsync("/api/toggle", map[string]any{"residential_mode": "global"})
 		case cmdToggleOpenVPN:
 			if live, ok := app.fetchTrayStateFast(); ok {
+				needsPriv := strings.EqualFold(live.OvpnProtocol, "openvpn") || strings.TrimSpace(live.OvpnProtocol) == ""
 				if !live.OvpnEnabled && live.OvpnProfileCount == 0 {
 					app.showNativeWindowOnUIThread()
-				} else if !live.OvpnEnabled && !app.daemonPrivileged.Load() {
+				} else if !live.OvpnEnabled && needsPriv && !app.daemonPrivileged.Load() {
 					app.setDaemonPrivilege(true, false)
 				} else {
 					app.postDaemonActionAsync("/api/openvpn", map[string]any{"enabled": !live.OvpnEnabled})

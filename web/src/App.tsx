@@ -2257,10 +2257,14 @@ export default function App() {
     if (wantEnabled && ovpnProfiles.length === 0) {
       setActiveNav("openvpn");
       ovpnImportTriggerRef.current?.();
-      showMsg("请先导入 .ovpn 专网配置文件", "warning");
+      showMsg("请先添加内网专网配置", "warning");
       return;
     }
-    if (wantEnabled && !status?.privileged) {
+    const activeOvpnProf =
+      ovpnProfiles.find((p) => p.id === ovpnConfig?.active_profile_id) || ovpnProfiles[0];
+    const activeProto = (activeOvpnProf?.type || "openvpn").toLowerCase();
+    const needsPriv = activeProto === "openvpn";
+    if (wantEnabled && needsPriv && !status?.privileged) {
       requestPrivilegeChange(true);
       return;
     }
@@ -4617,15 +4621,21 @@ export default function App() {
             {activeNav === "openvpn" && (
               <>
                 <h1 className="text-sm font-semibold tracking-tight">内网专网</h1>
-                {ovpnStatus?.version && (
-                  <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px] font-normal text-muted-foreground">
-                    OpenVPN {ovpnStatus.version}
-                  </Badge>
-                )}
-                {ovpnConfig?.enabled && ovpnStatus?.state === "connected" && ovpnStatus.virtual_ip && (
-                  <Badge variant="success" className="px-1.5 py-0 font-mono text-[10px]">
-                    {ovpnStatus.virtual_ip}
-                  </Badge>
+                {ovpnConfig?.enabled && ovpnStatus?.state === "connected" && (
+                  <>
+                    <Badge variant="outline" className="px-1.5 py-0 font-mono text-[10px] font-normal text-muted-foreground">
+                      {ovpnStatus.protocol === "wireguard"
+                        ? "WireGuard"
+                        : ovpnStatus.protocol === "ssh"
+                          ? "SSH 跳板"
+                          : "OpenVPN"}
+                    </Badge>
+                    {(ovpnStatus.virtual_ip || ovpnStatus.server_addr) && (
+                      <Badge variant="success" className="px-1.5 py-0 font-mono text-[10px]">
+                        {ovpnStatus.virtual_ip || ovpnStatus.server_addr}
+                      </Badge>
+                    )}
+                  </>
                 )}
               </>
             )}
@@ -4723,8 +4733,8 @@ export default function App() {
                   variant={ovpnProfiles.length > 0 ? "outline" : "default"}
                   onClick={() => ovpnImportTriggerRef.current?.()}
                 >
-                  <Upload className="h-3.5 w-3.5" />
-                  导入配置
+                  <Plus className="h-3.5 w-3.5" />
+                  添加专网
                 </Button>
               </>
             )}
@@ -6685,12 +6695,14 @@ export default function App() {
             </div>
           )}
 
-          {/* VIEW 3.5: OPENVPN INTERNAL NETWORK */}
+          {/* VIEW 3.5: INTRANET MULTI-PROTOCOL (WIREGUARD / OPENVPN / SSH BASTION) */}
           {activeNav === "openvpn" && (
             <OpenVPNView
               config={ovpnConfig}
               runtimeStatus={ovpnStatus}
+              externalTunnels={env?.vpn_tunnels}
               privileged={Boolean(status?.privileged)}
+              tunActive={Boolean(status?.tun_active)}
               isWindows={isWindows}
               isIOS={isIOS}
               api={api}

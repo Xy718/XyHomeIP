@@ -55,12 +55,14 @@ type ResidentialPortMeta struct {
 }
 
 type compiledVPNTunnel struct {
-	iface      string
-	ruleLabel  string
-	exitLabel  string
-	domains    []string
-	nets       []*net.IPNet
-	publicNets []*net.IPNet
+	iface          string
+	protocol       string
+	localSOCKSPort int
+	ruleLabel      string
+	exitLabel      string
+	domains        []string
+	nets           []*net.IPNet
+	publicNets     []*net.IPNet
 }
 
 type vpnDNSCacheEntry struct {
@@ -421,13 +423,22 @@ func (d *Dispatcher) SetVPNTunnels(tunnels []netenv.VPNTunnelInfo) {
 		exitLbl := "企业 VPN / " + iface
 		if strings.HasPrefix(strings.TrimSpace(vt.OwnerName), "内网专网") {
 			ruleLbl = "内网专网"
-			exitLbl = "内网专网 / " + iface
+			switch strings.ToLower(strings.TrimSpace(vt.Protocol)) {
+			case model.IntranetProtocolWireGuard:
+				exitLbl = "内网专网 / WireGuard"
+			case model.IntranetProtocolSSH:
+				exitLbl = "内网专网 / SSH 跳板"
+			default:
+				exitLbl = "内网专网 / " + iface
+			}
 		}
 		ct := compiledVPNTunnel{
-			iface:     iface,
-			ruleLabel: ruleLbl,
-			exitLabel: exitLbl,
-			domains:   model.ToASCIIDomainSlice(vt.DNSDomains),
+			iface:          iface,
+			protocol:       vt.Protocol,
+			localSOCKSPort: vt.LocalSOCKSPort,
+			ruleLabel:      ruleLbl,
+			exitLabel:      exitLbl,
+			domains:        model.ToASCIIDomainSlice(vt.DNSDomains),
 		}
 		for _, rawCIDR := range vt.Routes {
 			if _, ipNet, err := net.ParseCIDR(strings.TrimSpace(rawCIDR)); err == nil && ipNet != nil && ipNet.IP.To4() != nil {
@@ -741,7 +752,11 @@ func (d *Dispatcher) handleConn(client net.Conn) {
 					} else {
 						pinfo = procmap.LookupClientProcess(clientPort)
 					}
-					d.handleForcedDirectBypassWithLabels(&prefixedConn{Conn: client, r: reconstructed}, pinfo, model.SeriesApp{AppName: pinfo.ProcessName, AppPath: pinfo.AppBundlePath}, vt.ruleLabel, vt.exitLabel)
+					if vt.localSOCKSPort > 0 {
+						d.handleLocalSOCKSTunnelHTTP(&prefixedConn{Conn: client, r: reconstructed}, pinfo, vt.localSOCKSPort, vt.ruleLabel, vt.exitLabel)
+					} else {
+						d.handleForcedDirectBypassWithLabels(&prefixedConn{Conn: client, r: reconstructed}, pinfo, model.SeriesApp{AppName: pinfo.ProcessName, AppPath: pinfo.AppBundlePath}, vt.ruleLabel, vt.exitLabel)
+					}
 					return
 				}
 			}
@@ -1029,7 +1044,139 @@ func (d *Dispatcher) handleForcedDirectBypass(client net.Conn, pinfo procmap.Pro
 	d.handleForcedDirectBypassWithLabels(client, pinfo, entry, "强制直连", exitLabel)
 }
 
+func dialViaLocalSOCKS5(ctx context.Context, localPort int, targetAddr string) (net.Conn, error) {
+	host, portStr, err := net.SplitHostPort(targetAddr)
+	if err != nil {
+		return nil, err
+	}
+	portNum, err := strconv.Atoi(portStr)
+	if err != nil || portNum <= 0 || portNum > 65535 {
+		return nil, fmt.Errorf("invalid target port: %s", portStr)
+	}
+	cleanHost := strings.Trim(strings.TrimSpace(host), "[]")
+	if cleanHost == "" {
+		return nil, fmt.Errorf("empty target host")
+	}
+
+	dialer := net.Dialer{Timeout: 10 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", localPort))
+	if err != nil {
+		return nil, err
+	}
+	_ = conn.SetDeadline(time.Now().Add(12 * time.Second))
+	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	var authResp [2]byte
+	if _, err := io.ReadFull(conn, authResp[:]); err != nil || authResp[0] != 0x05 || authResp[1] != 0x00 {
+		_ = conn.Close()
+		return nil, fmt.Errorf("local socks5 handshake failed")
+	}
+
+	var req bytes.Buffer
+	req.Write([]byte{0x05, 0x01, 0x00})
+	if ip := net.ParseIP(cleanHost); ip != nil {
+		if ip4 := ip.To4(); ip4 != nil {
+			req.WriteByte(0x01)
+			req.Write(ip4)
+		} else {
+			req.WriteByte(0x04)
+			req.Write(ip.To16())
+		}
+	} else {
+		if len(cleanHost) > 255 {
+			_ = conn.Close()
+			return nil, fmt.Errorf("target hostname too long")
+		}
+		req.WriteByte(0x03)
+		req.WriteByte(byte(len(cleanHost)))
+		req.WriteString(cleanHost)
+	}
+	req.WriteByte(byte(portNum >> 8))
+	req.WriteByte(byte(portNum & 0xFF))
+
+	if _, err := conn.Write(req.Bytes()); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	var repHdr [4]byte
+	if _, err := io.ReadFull(conn, repHdr[:]); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	var skipLen int
+	switch repHdr[3] {
+	case 0x01:
+		skipLen = 4 + 2
+	case 0x03:
+		var dl [1]byte
+		if _, err := io.ReadFull(conn, dl[:]); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		skipLen = int(dl[0]) + 2
+	case 0x04:
+		skipLen = 16 + 2
+	default:
+		_ = conn.Close()
+		return nil, fmt.Errorf("invalid socks5 atyp %d", repHdr[3])
+	}
+	if skipLen > 0 {
+		if _, err := io.CopyN(io.Discard, conn, int64(skipLen)); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+	}
+	if repHdr[1] != 0x00 {
+		_ = conn.Close()
+		return nil, fmt.Errorf("tunnel connect rejected: code %d", repHdr[1])
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return conn, nil
+}
+
+func (d *Dispatcher) handleLocalSOCKSTunnelHTTP(client net.Conn, pinfo procmap.ProcessInfo, localSOCKSPort int, ruleLabel, exitLabel string) {
+	dialFn := func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return dialViaLocalSOCKS5(ctx, localSOCKSPort, addr)
+	}
+	tr := &http.Transport{
+		Proxy:                 nil,
+		DialContext:           dialFn,
+		ForceAttemptHTTP2:     false,
+		DisableCompression:    true,
+		MaxIdleConns:          16,
+		MaxIdleConnsPerHost:   4,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
+	}
+	defer tr.CloseIdleConnections()
+	d.handleBypassHTTPOrSOCKS5WithCustomDial(client, pinfo, model.SeriesApp{AppName: pinfo.ProcessName, AppPath: pinfo.AppBundlePath}, ruleLabel, exitLabel, dialFn, tr)
+}
+
 func (d *Dispatcher) handleForcedDirectBypassWithLabels(client net.Conn, pinfo procmap.ProcessInfo, entry model.SeriesApp, ruleLabel, exitLabel string) {
+	d.handleBypassHTTPOrSOCKS5WithCustomDial(client, pinfo, entry, ruleLabel, exitLabel, nil, d.directTransport())
+}
+
+func (d *Dispatcher) handleBypassHTTPOrSOCKS5WithCustomDial(
+	client net.Conn,
+	pinfo procmap.ProcessInfo,
+	entry model.SeriesApp,
+	ruleLabel, exitLabel string,
+	customDial func(ctx context.Context, network, addr string) (net.Conn, error),
+	tr *http.Transport,
+) {
+	dialTarget := func(targetAddr string) (net.Conn, error) {
+		if customDial != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			return customDial(ctx, "tcp", targetAddr)
+		}
+		return net.DialTimeout("tcp", targetAddr, 10*time.Second)
+	}
+
 	br := bufio.NewReaderSize(client, 32*1024)
 	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
 	first, err := br.Peek(1)
@@ -1057,7 +1204,9 @@ func (d *Dispatcher) handleForcedDirectBypassWithLabels(client net.Conn, pinfo p
 		return
 	}
 
-	tr := d.directTransport()
+	if tr == nil {
+		tr = d.directTransport()
+	}
 	var lastRecordedHost string
 
 	for reqIdx := 0; ; reqIdx++ {
@@ -1090,7 +1239,7 @@ func (d *Dispatcher) handleForcedDirectBypassWithLabels(client net.Conn, pinfo p
 			if hostLabel == "" {
 				hostLabel = targetAddr
 			}
-			upstream, dErr := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+			upstream, dErr := dialTarget(targetAddr)
 			if dErr != nil {
 				_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 				return
@@ -1140,7 +1289,7 @@ func (d *Dispatcher) handleForcedDirectBypassWithLabels(client net.Conn, pinfo p
 		}
 
 		if isHTTPUpgradeRequest(req) {
-			upstream, dErr := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+			upstream, dErr := dialTarget(targetAddr)
 			if dErr != nil {
 				_, _ = io.WriteString(client, "HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
 				return
@@ -1438,7 +1587,15 @@ func (d *Dispatcher) tryHandleVPNTunnelSOCKS5(
 		if vt, okVPN := d.matchVPNTunnelHost(host, vpnTunnels, canResolvePub); okVPN {
 			dstPort := int(pBytes[0])<<8 | int(pBytes[1])
 			targetAddr := net.JoinHostPort(host, strconv.Itoa(dstPort))
-			upstream, dErr := net.DialTimeout("tcp", targetAddr, 10*time.Second)
+			var upstream net.Conn
+			var dErr error
+			if vt.localSOCKSPort > 0 {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				upstream, dErr = dialViaLocalSOCKS5(ctx, vt.localSOCKSPort, targetAddr)
+				cancel()
+			} else {
+				upstream, dErr = net.DialTimeout("tcp", targetAddr, 10*time.Second)
+			}
 			if dErr != nil {
 				_, _ = client.Write([]byte{0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 				return true, client

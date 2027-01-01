@@ -733,6 +733,7 @@ func DiscoverLocalOVPNFiles(userHome string) []model.DiscoveredLocalOVPN {
 			}
 			out = append(out, model.DiscoveredLocalOVPN{
 				Name:   dispName,
+				Type:   model.IntranetProtocolOpenVPN,
 				Path:   clean,
 				Source: source,
 				Server: parsed.Server,
@@ -750,6 +751,15 @@ func DiscoverLocalOVPNFiles(userHome string) []model.DiscoveredLocalOVPN {
 			break
 		}
 		walkDir(src.dir, src.source, src.maxDep)
+	}
+	for _, wgItem := range discoverLocalWireGuardFiles(userHome) {
+		if len(out) >= 28 {
+			break
+		}
+		if !seenPath[wgItem.Path] {
+			seenPath[wgItem.Path] = true
+			out = append(out, wgItem)
+		}
 	}
 	return out
 }

@@ -1157,27 +1157,59 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		})
 	}
 
-	// Active corporate/managed/third-party VPN tunnels (e.g. XyHomeIP OpenVPN or OpenVPN Connect) keep their pushed
-	// routes, /32 public whitelist IPs, and Split-DNS bound directly to their tunnel interface at Priority 0.
+	// Active corporate/managed/third-party VPN tunnels (OpenVPN, WireGuard, SSH Bastion, or external corporate VPNs)
+	// keep their routes, /32 public whitelist IPs, and Split-DNS bound to their tunnel at Priority 0.
 	type vpnPublicRouteGroup struct {
 		routes []string
 		outTag string
 	}
 	var vpnPublicGroups []vpnPublicRouteGroup
 	var vpnSniffDomainRules []map[string]any
+	var hasLocalProxyVPN bool
+	var hasLocalProxyVPNDomains bool
+	var remoteOnlyVPNDomains []string
+	var localProxyVPNRoutes []string
 
 	for _, vt := range env.VPNTunnels {
 		if vt.Interface == "" || (len(vt.Routes) == 0 && len(vt.DNSDomains) == 0) {
 			continue
 		}
 		vpnOutTag := "direct-vpn-" + vt.Interface
-		outbounds = append(outbounds, map[string]any{
-			"type":           "direct",
-			"tag":            vpnOutTag,
-			"bind_interface": vt.Interface,
-		})
+		if vt.LocalSOCKSPort > 0 {
+			hasLocalProxyVPN = true
+			outbounds = append(outbounds, map[string]any{
+				"type":        "socks",
+				"tag":         vpnOutTag,
+				"server":      "127.0.0.1",
+				"server_port": vt.LocalSOCKSPort,
+				"version":     "5",
+			})
+		} else {
+			outbounds = append(outbounds, map[string]any{
+				"type":           "direct",
+				"tag":            vpnOutTag,
+				"bind_interface": vt.Interface,
+			})
+		}
 		if len(vt.DNSDomains) > 0 {
-			if len(vt.DNSServers) > 0 {
+			if vt.LocalSOCKSPort > 0 {
+				hasLocalProxyVPNDomains = true
+				if vt.LocalDNSPort > 0 {
+					vpnDNSTag := "dns-vpn-" + vt.Interface
+					dnsServers = append(dnsServers, map[string]any{
+						"type":        "udp",
+						"tag":         vpnDNSTag,
+						"server":      "127.0.0.1",
+						"server_port": vt.LocalDNSPort,
+					})
+					dnsRules = append([]map[string]any{{
+						"domain_suffix": vt.DNSDomains,
+						"server":        vpnDNSTag,
+					}}, dnsRules...)
+				} else {
+					remoteOnlyVPNDomains = append(remoteOnlyVPNDomains, vt.DNSDomains...)
+				}
+			} else if len(vt.DNSServers) > 0 {
 				vpnDNSTag := "dns-vpn-" + vt.Interface
 				dnsServers = append(dnsServers, map[string]any{
 					"type":   "udp",
@@ -1206,6 +1238,9 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 			})
 		}
 		if len(vt.Routes) > 0 {
+			if vt.LocalSOCKSPort > 0 {
+				localProxyVPNRoutes = append(localProxyVPNRoutes, vt.Routes...)
+			}
 			routeRules = append(routeRules, map[string]any{
 				"ip_cidr":  vt.Routes,
 				"outbound": vpnOutTag,
@@ -1377,8 +1412,11 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	clashActive := cfg.Clash.Enabled && hasClashNodes
 	resNeedTUN := cfg.Enabled && cfg.TunEnabled && (globalResActive || len(pinnedRegexes) > 0 || len(domGroups) > 0)
 	clashNeedTUN := clashActive && cfg.TunEnabled
-	wantTUN := allowTUN && (resNeedTUN || clashNeedTUN)
-	useFakeIP := wantTUN && (globalResActive || (clashNeedTUN && cfg.Clash.Mode != "direct") || len(domGroups) > 0)
+	intranetNeedTUN := hasLocalProxyVPN && cfg.TunEnabled
+	wantTUN := allowTUN && (resNeedTUN || clashNeedTUN || intranetNeedTUN)
+	useGlobalFakeIP := wantTUN && (globalResActive || (clashNeedTUN && cfg.Clash.Mode != "direct") || len(domGroups) > 0)
+	useRemoteVPNFakeIP := wantTUN && len(remoteOnlyVPNDomains) > 0
+	useFakeIP := useGlobalFakeIP || useRemoteVPNFakeIP
 
 	if useFakeIP {
 		dnsServers = append(dnsServers, map[string]any{
@@ -1386,6 +1424,24 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 			"tag":         "dns-fakeip",
 			"inet4_range": "198.18.0.0/15",
 		})
+	}
+	if useRemoteVPNFakeIP {
+		dnsRules = append([]map[string]any{
+			{
+				"domain_suffix": remoteOnlyVPNDomains,
+				"query_type":    []string{"HTTPS", "SVCB"},
+				"action":        "predefined",
+				"rcode":         "NOERROR",
+			},
+			{
+				"domain_suffix": remoteOnlyVPNDomains,
+				"query_type":    []string{"A", "AAAA"},
+				"server":        "dns-fakeip",
+			},
+		}, dnsRules...)
+	}
+
+	if useGlobalFakeIP {
 		var tunFakeIPDNSRules []map[string]any
 		if globalResActive && globalDNSTag != "" {
 			if len(defaultFakeIPFilterLocalDomains) > 0 || len(defaultFakeIPFilterLocalSuffixes) > 0 {
@@ -1442,9 +1498,15 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		insertPos := 0
 		for insertPos < len(dnsRules) {
 			srv, _ := dnsRules[insertPos]["server"].(string)
-			if srv == "dns-direct" || strings.HasPrefix(srv, "dns-vpn-") {
+			if srv == "dns-direct" || strings.HasPrefix(srv, "dns-vpn-") || srv == "dns-fakeip" {
 				insertPos++
 				continue
+			}
+			if act, _ := dnsRules[insertPos]["action"].(string); act == "predefined" {
+				if _, hasDom := dnsRules[insertPos]["domain_suffix"]; hasDom {
+					insertPos++
+					continue
+				}
 			}
 			break
 		}
@@ -1517,7 +1579,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 	// TUN DNS Hijack MUST precede ip_is_private: true because 198.51.100.2 (RFC 5737 TEST-NET-2)
 	// matches ip_is_private in sing-box 1.13, and port 53 must be matched directly by port (not un-sniffed protocol:"dns").
 	if wantTUN {
-		if globalResActive || len(domGroups) > 0 || clashNeedTUN {
+		if globalResActive || len(domGroups) > 0 || clashNeedTUN || hasLocalProxyVPNDomains {
 			routeRules = append(routeRules, map[string]any{
 				"inbound": []string{"tun-xyhomeip"},
 				"port":    []int{53},
@@ -1593,7 +1655,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		)
 	}
 
-	if wantTUN && (globalResActive || len(domGroups) > 0 || clashNeedTUN) {
+	if wantTUN && (globalResActive || len(domGroups) > 0 || clashNeedTUN || hasLocalProxyVPNDomains) {
 		routeRules = append(routeRules,
 			map[string]any{
 				"inbound": []string{"tun-xyhomeip"},
@@ -2055,6 +2117,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 		// cannot leak parallel plaintext DNS queries out physical Wi-Fi/Ethernet (192.168.x.1:53 / fe80::...:53) to GFW.
 		// Pure L3 virtual LANs without custom DNS (such as Radmin VPN / ZeroTier) keep strict_route enabled.
 		strictRoute := runtime.GOOS == "windows" && !netenv.HasSplitDNSVPNTunnels(env.VPNTunnels) && (globalResActive || clashNeedTUN || len(domGroups) > 0)
+		tunExcludeSubnets := computeTUNExcludeSubnets(env.LocalSubnets, localProxyVPNRoutes)
 		inbounds = append([]map[string]any{
 			{
 				"type":                  "tun",
@@ -2066,7 +2129,7 @@ func BuildConfigWithWorkDir(cfg model.AppConfig, env netenv.EnvironmentSnapshot,
 				"strict_route":          strictRoute,
 				"stack":                 "mixed",
 				"route_address":         HighPriorityTUNRoutes,
-				"route_exclude_address": env.LocalSubnets,
+				"route_exclude_address": tunExcludeSubnets,
 			},
 		}, inbounds...)
 	}
@@ -3011,7 +3074,7 @@ func (m *Manager) Apply(cfg model.AppConfig, env netenv.EnvironmentSnapshot, sni
 	}
 	m.stateMu.Unlock()
 
-	if len(cfg.Proxies) == 0 && len(cfg.Clash.Nodes) == 0 {
+	if len(cfg.Proxies) == 0 && len(cfg.Clash.Nodes) == 0 && !hasActiveLocalProxyVPNTunnel(env) {
 		m.stopLocked()
 		m.purgeStaleTunGatewayRoutesLocked()
 		CleanupStaleXyHomeIPWinTunAdapters()
@@ -3042,6 +3105,14 @@ func (m *Manager) Apply(cfg model.AppConfig, env netenv.EnvironmentSnapshot, sni
 	for _, p := range cfg.Proxies {
 		if p.LocalPort > 0 {
 			reserved[p.LocalPort] = true
+		}
+	}
+	for _, vt := range env.VPNTunnels {
+		if vt.LocalSOCKSPort > 0 {
+			reserved[vt.LocalSOCKSPort] = true
+		}
+		if vt.LocalDNSPort > 0 {
+			reserved[vt.LocalDNSPort] = true
 		}
 	}
 

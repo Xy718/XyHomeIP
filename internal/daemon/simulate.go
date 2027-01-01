@@ -220,11 +220,20 @@ func (s *Server) handleSimulateRoute(w http.ResponseWriter, r *http.Request) {
 		vpnExit := "企业 VPN 隧道 / " + vt.Interface
 		if isManaged {
 			stageLabel = "内网专网路由保护 — Priority 0"
-			vpnExit = strings.TrimSpace(vt.OwnerName) + " / " + vt.Interface
+			switch strings.ToLower(strings.TrimSpace(vt.Protocol)) {
+			case model.IntranetProtocolWireGuard:
+				vpnExit = strings.TrimSpace(vt.OwnerName) + " / WireGuard"
+			case model.IntranetProtocolSSH:
+				vpnExit = strings.TrimSpace(vt.OwnerName) + " / SSH 跳板"
+			default:
+				vpnExit = strings.TrimSpace(vt.OwnerName) + " / " + vt.Interface
+			}
 		}
 		if targetIP == nil && len(vt.DNSDomains) > 0 && model.MatchDomainSuffixList(host, vt.DNSDomains) {
 			vpnDNS := directDNS
-			if len(vt.DNSServers) > 0 {
+			if strings.EqualFold(vt.Protocol, model.IntranetProtocolSSH) {
+				vpnDNS = "SSH 跳板远端 DNS 解析"
+			} else if len(vt.DNSServers) > 0 {
 				vpnDNS = fmt.Sprintf("专网内网 DNS / %s 经 %s", vt.DNSServers[0], vt.Interface)
 			}
 			writeJSON(w, http.StatusOK, RouteSimulateResponse{

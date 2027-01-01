@@ -160,6 +160,8 @@ type Manager struct {
 	onStateChanged           func()
 
 	proc           *platformProcess
+	wgSess         *wgSession
+	sshSess        *sshSession
 	sessionSeq     uint64
 	mgmtPort       int
 	mgmtSecret     string
@@ -246,17 +248,29 @@ func (m *Manager) Status(cfg model.AppConfig) model.OpenVPNRuntimeStatus {
 		ver = ProbeVersion(bin)
 	}
 	activeProf, hasProf := model.ResolveActiveOpenVPNProfile(cfg.OpenVPN)
+	profProto := model.IntranetProtocolOpenVPN
+	if hasProf {
+		profProto = model.EffectiveIntranetProtocol(activeProf.Type)
+	}
 
 	m.stateMu.RLock()
 	st := m.status
 	m.stateMu.RUnlock()
 
-	st.Available = bin != ""
+	if st.Protocol == "" {
+		st.Protocol = profProto
+	}
+	if st.Protocol == model.IntranetProtocolWireGuard || st.Protocol == model.IntranetProtocolSSH {
+		st.Available = true
+	} else {
+		st.Available = bin != ""
+	}
 	st.Version = ver
 	st.Enabled = cfg.OpenVPN.Enabled && hasProf
 	if st.ActiveProfileID == "" && hasProf {
 		st.ActiveProfileID = activeProf.ID
 		st.ActiveProfileName = activeProf.Name
+		st.Protocol = profProto
 	}
 	if st.State == "" {
 		st.State = StateDisconnected
@@ -264,8 +278,8 @@ func (m *Manager) Status(cfg model.AppConfig) model.OpenVPNRuntimeStatus {
 	return st
 }
 
-// ActiveVPNTunnelInfo returns a netenv.VPNTunnelInfo and any remote OpenVPN server /32 CIDRs
-// when the managed OpenVPN tunnel is actively connected (or configuring routes).
+// ActiveVPNTunnelInfo returns a netenv.VPNTunnelInfo and any remote server /32 CIDRs
+// when the managed intranet tunnel (OpenVPN, WireGuard, or SSH Bastion) is actively connected.
 func (m *Manager) ActiveVPNTunnelInfo() (vt netenv.VPNTunnelInfo, serverCIDRs []string, ok bool) {
 	m.stateMu.RLock()
 	st := m.status
@@ -275,18 +289,25 @@ func (m *Manager) ActiveVPNTunnelInfo() (vt netenv.VPNTunnelInfo, serverCIDRs []
 	if st.State != StateConnected || strings.TrimSpace(st.Interface) == "" {
 		return netenv.VPNTunnelInfo{}, nil, false
 	}
+	proto := model.EffectiveIntranetProtocol(st.Protocol)
 	owner := "内网专网"
 	if strings.TrimSpace(st.ActiveProfileName) != "" {
 		owner = "内网专网 " + strings.TrimSpace(st.ActiveProfileName)
 	}
-	bin := m.resolveBinary()
+	ownerPath := ""
+	if proto == model.IntranetProtocolOpenVPN {
+		ownerPath = m.resolveBinary()
+	}
 	vt = netenv.VPNTunnelInfo{
-		Interface:  st.Interface,
-		OwnerName:  owner,
-		OwnerPath:  bin,
-		Routes:     append([]string(nil), st.EffectiveRoutes...),
-		DNSServers: append([]string(nil), st.DNSServers...),
-		DNSDomains: append([]string(nil), st.DNSDomains...),
+		Interface:      st.Interface,
+		Protocol:       proto,
+		OwnerName:      owner,
+		OwnerPath:      ownerPath,
+		LocalSOCKSPort: st.LocalProxyPort,
+		LocalDNSPort:   st.LocalDNSPort,
+		Routes:         append([]string(nil), st.EffectiveRoutes...),
+		DNSServers:     append([]string(nil), st.DNSServers...),
+		DNSDomains:     append([]string(nil), st.DNSDomains...),
 	}
 	seenCIDR := map[string]bool{}
 	for _, rawIP := range remotes {
@@ -299,10 +320,12 @@ func (m *Manager) ActiveVPNTunnelInfo() (vt netenv.VPNTunnelInfo, serverCIDRs []
 		}
 	}
 	if host := extractIPv4FromServerAddr(st.ServerAddr); host != "" {
-		c := host + "/32"
-		if !seenCIDR[c] {
-			seenCIDR[c] = true
-			serverCIDRs = append(serverCIDRs, c)
+		if ip := net.ParseIP(host).To4(); ip != nil && !ip.IsLoopback() && !ip.IsUnspecified() {
+			c := ip.String() + "/32"
+			if !seenCIDR[c] {
+				seenCIDR[c] = true
+				serverCIDRs = append(serverCIDRs, c)
+			}
 		}
 	}
 	return vt, serverCIDRs, true
@@ -374,7 +397,7 @@ func mergeUniqueStrings(slices ...[]string) []string {
 	return out
 }
 
-// Apply reconciles the running xyhomeip-openvpn process with cfg.OpenVPN.
+// Apply reconciles the running intranet tunnel (OpenVPN, WireGuard, or SSH Bastion) with cfg.OpenVPN.
 func (m *Manager) Apply(cfg model.AppConfig) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -390,6 +413,7 @@ func (m *Manager) Apply(cfg model.AppConfig) error {
 			State:   StateDisconnected,
 		}
 		if hasProf {
+			m.status.Protocol = model.EffectiveIntranetProtocol(prof.Type)
 			m.status.ActiveProfileID = prof.ID
 			m.status.ActiveProfileName = prof.Name
 		}
@@ -398,6 +422,362 @@ func (m *Manager) Apply(cfg model.AppConfig) error {
 		return nil
 	}
 
+	switch model.EffectiveIntranetProtocol(prof.Type) {
+	case model.IntranetProtocolWireGuard:
+		return m.applyWireGuardLocked(prof)
+	case model.IntranetProtocolSSH:
+		return m.applySSHLocked(prof)
+	default:
+		return m.applyOpenVPNLocked(prof)
+	}
+}
+
+func (m *Manager) applyWireGuardLocked(prof model.OpenVPNProfile) error {
+	rawPayload, err := m.store.ReadWireGuardPayload(prof.ID)
+	if err != nil {
+		m.stopLocked()
+		m.stateMu.Lock()
+		m.status = model.OpenVPNRuntimeStatus{
+			Protocol:          model.IntranetProtocolWireGuard,
+			Enabled:           true,
+			State:             StateError,
+			ActiveProfileID:   prof.ID,
+			ActiveProfileName: prof.Name,
+			LastError:         "读取 WireGuard 配置文件失败: " + err.Error(),
+		}
+		m.stateMu.Unlock()
+		return nil
+	}
+
+	parsed, err := ParseAndSanitizeWireGuard(rawPayload)
+	if err != nil {
+		m.stopLocked()
+		m.stateMu.Lock()
+		m.status = model.OpenVPNRuntimeStatus{
+			Protocol:          model.IntranetProtocolWireGuard,
+			Enabled:           true,
+			State:             StateError,
+			ActiveProfileID:   prof.ID,
+			ActiveProfileName: prof.Name,
+			LastError:         err.Error(),
+		}
+		m.stateMu.Unlock()
+		return nil
+	}
+
+	specHash := computeSpecHash("wireguard", prof, parsed.SanitizedContent)
+	if m.wgSess != nil && m.lastSpecHash == specHash {
+		m.stateMu.RLock()
+		curState := m.status.State
+		m.stateMu.RUnlock()
+		if curState == StateConnected || curState == StateConnecting {
+			return nil
+		}
+	}
+	if m.failedSpecHash != "" && m.failedSpecHash == specHash {
+		return nil
+	}
+
+	m.stopLocked()
+	m.sessionSeq++
+	seq := m.sessionSeq
+
+	routePolicy := model.EffectiveOpenVPNRoutePolicy(prof.RoutePolicy)
+	effRoutes := append([]string(nil), parsed.SplitRoutes...)
+	if routePolicy == model.OpenVPNRoutePolicyFull && parsed.HasDefaultRoute {
+		effRoutes = mergeUniqueStrings(effRoutes, []string{"0.0.0.0/1", "128.0.0.0/1"}, prof.ExtraCIDRs)
+	} else {
+		effRoutes = mergeUniqueStrings(effRoutes, prof.ExtraCIDRs)
+	}
+	effDomains := mergeUniqueStrings(model.ToASCIIDomainSlice(parsed.DNSDomains), model.ToASCIIDomainSlice(prof.ExtraDomains))
+
+	sess, remoteIPs, startErr := startWireGuardSession(parsed, func(txBytes, rxBytes, hsUnix int64) {
+		m.mu.Lock()
+		current := m.sessionSeq == seq
+		m.mu.Unlock()
+		if !current {
+			return
+		}
+		m.stateMu.Lock()
+		m.status.UpBytes = txBytes
+		m.status.DownBytes = rxBytes
+		if hsUnix > 0 {
+			m.status.HandshakeAt = time.Unix(hsUnix, 0).Format("15:04:05")
+		}
+		m.stateMu.Unlock()
+	})
+	if startErr != nil {
+		m.failedSpecHash = specHash
+		m.stateMu.Lock()
+		m.status = model.OpenVPNRuntimeStatus{
+			Protocol:          model.IntranetProtocolWireGuard,
+			Enabled:           true,
+			State:             StateError,
+			ActiveProfileID:   prof.ID,
+			ActiveProfileName: prof.Name,
+			LastError:         startErr.Error(),
+		}
+		m.stateMu.Unlock()
+		return nil
+	}
+
+	now := time.Now()
+	m.wgSess = sess
+	m.stopIntent = false
+	m.lastSpecHash = specHash
+
+	m.stateMu.Lock()
+	m.status = model.OpenVPNRuntimeStatus{
+		Available:              true,
+		Protocol:               model.IntranetProtocolWireGuard,
+		Enabled:                true,
+		State:                  StateConnected,
+		ActiveProfileID:        prof.ID,
+		ActiveProfileName:      prof.Name,
+		Interface:              "wg0",
+		LocalProxyPort:         sess.SOCKSPort(),
+		LocalDNSPort:           sess.DNSPort(),
+		VirtualIP:              parsed.PrimaryIPv4,
+		ServerAddr:             net.JoinHostPort(parsed.Server, strconv.Itoa(parsed.Port)),
+		ConnectedSinceUnix:     now.Unix(),
+		ConnectedAt:            now.Format("15:04:05"),
+		PushedRoutes:           parsed.SplitRoutes,
+		EffectiveRoutes:        effRoutes,
+		DNSServers:             parsed.DNSServers,
+		DNSDomains:             effDomains,
+		IgnoredRedirectGateway: parsed.HasDefaultRoute && routePolicy == model.OpenVPNRoutePolicySplit,
+	}
+	m.remoteServerIPs = remoteIPs
+	m.stateMu.Unlock()
+	return nil
+}
+
+func (m *Manager) applySSHLocked(prof model.OpenVPNProfile) error {
+	authType := model.EffectiveSSHAuthType(prof.SSHAuthType)
+	var rawKey string
+	if authType == model.SSHAuthTypeKey {
+		b, err := m.store.ReadSSHKeyPayload(prof.ID)
+		if err != nil {
+			m.stopLocked()
+			m.stateMu.Lock()
+			m.status = model.OpenVPNRuntimeStatus{
+				Protocol:          model.IntranetProtocolSSH,
+				Enabled:           true,
+				State:             StateAuthFailed,
+				ActiveProfileID:   prof.ID,
+				ActiveProfileName: prof.Name,
+				LastError:         "未找到已保存的 SSH 私钥，请重新上传或粘贴私钥",
+			}
+			m.stateMu.Unlock()
+			return nil
+		}
+		rawKey = b
+	}
+
+	specSeed := fmt.Sprintf("ssh\x00%s\x00%s\x00%d", authType, prof.Server, prof.Port)
+	specHash := computeSpecHash(specSeed, prof, rawKey)
+	if m.sshSess != nil && m.lastSpecHash == specHash {
+		m.stateMu.RLock()
+		curState := m.status.State
+		m.stateMu.RUnlock()
+		if curState != StateAuthFailed && curState != StateError && curState != StateDisconnected {
+			return nil
+		}
+	}
+	if m.failedSpecHash != "" && m.failedSpecHash == specHash {
+		return nil
+	}
+
+	m.stopLocked()
+	m.sessionSeq++
+	seq := m.sessionSeq
+
+	routePolicy := model.EffectiveOpenVPNRoutePolicy(prof.RoutePolicy)
+	var effRoutes []string
+	if routePolicy == model.OpenVPNRoutePolicyFull {
+		effRoutes = mergeUniqueStrings([]string{"0.0.0.0/1", "128.0.0.0/1"}, prof.ExtraCIDRs)
+	} else {
+		effRoutes = append([]string(nil), prof.ExtraCIDRs...)
+	}
+	effDomains := model.ToASCIIDomainSlice(prof.ExtraDomains)
+	srvAddr := net.JoinHostPort(strings.Trim(strings.TrimSpace(prof.Server), "[]"), strconv.Itoa(prof.Port))
+
+	cb := sshSessionCallbacks{
+		onConnecting: func() {
+			m.mu.Lock()
+			if m.sessionSeq != seq {
+				m.mu.Unlock()
+				return
+			}
+			m.mu.Unlock()
+			m.stateMu.Lock()
+			if m.status.State != StateConnected && m.status.State != StateReconnecting {
+				m.status.State = StateConnecting
+			}
+			m.stateMu.Unlock()
+		},
+		onConnected: func(remoteIPv4, hostFingerprint string) {
+			m.mu.Lock()
+			if m.sessionSeq != seq {
+				m.mu.Unlock()
+				return
+			}
+			m.failedSpecHash = ""
+			sess := m.sshSess
+			m.mu.Unlock()
+
+			now := time.Now()
+			proxyPort := 0
+			if sess != nil {
+				proxyPort = sess.SOCKSPort()
+			}
+			m.stateMu.Lock()
+			wasConnected := m.status.State == StateConnected
+			m.status.State = StateConnected
+			m.status.Interface = "ssh0"
+			m.status.LocalProxyPort = proxyPort
+			m.status.SSHFingerprint = hostFingerprint
+			m.status.LastError = ""
+			if !wasConnected {
+				m.status.ConnectedSinceUnix = now.Unix()
+				m.status.ConnectedAt = now.Format("15:04:05")
+			}
+			if remoteIPv4 != "" {
+				already := false
+				for _, ip := range m.remoteServerIPs {
+					if ip == remoteIPv4 {
+						already = true
+						break
+					}
+				}
+				if !already {
+					m.remoteServerIPs = append(m.remoteServerIPs, remoteIPv4)
+				}
+			}
+			m.stateMu.Unlock()
+			m.notifyStateChanged()
+		},
+		onReconnect: func(lastErr string) {
+			m.mu.Lock()
+			if m.sessionSeq != seq {
+				m.mu.Unlock()
+				return
+			}
+			m.mu.Unlock()
+			var wasConn bool
+			m.stateMu.Lock()
+			wasConn = m.status.State == StateConnected
+			m.status.State = StateReconnecting
+			m.status.LastError = lastErr
+			m.stateMu.Unlock()
+			if wasConn {
+				m.notifyStateChanged()
+			}
+		},
+		onAuthFailed: func(errMsg string) {
+			m.mu.Lock()
+			if m.sessionSeq != seq {
+				m.mu.Unlock()
+				return
+			}
+			m.failedSpecHash = specHash
+			m.mu.Unlock()
+			var wasConn bool
+			m.stateMu.Lock()
+			wasConn = m.status.State == StateConnected
+			m.status.State = StateAuthFailed
+			m.status.LastError = errMsg
+			m.stateMu.Unlock()
+			if wasConn {
+				m.notifyStateChanged()
+			}
+		},
+		onFatalError: func(errMsg string) {
+			m.mu.Lock()
+			if m.sessionSeq != seq {
+				m.mu.Unlock()
+				return
+			}
+			m.failedSpecHash = specHash
+			m.mu.Unlock()
+			var wasConn bool
+			m.stateMu.Lock()
+			wasConn = m.status.State == StateConnected
+			m.status.State = StateError
+			m.status.LastError = errMsg
+			m.stateMu.Unlock()
+			if wasConn {
+				m.notifyStateChanged()
+			}
+		},
+		onTelemetry: func(upBytes, downBytes int64) {
+			m.mu.Lock()
+			if m.sessionSeq != seq {
+				m.mu.Unlock()
+				return
+			}
+			m.mu.Unlock()
+			m.stateMu.Lock()
+			m.status.UpBytes = upBytes
+			m.status.DownBytes = downBytes
+			m.stateMu.Unlock()
+		},
+	}
+
+	sess, startErr := startSSHSession(prof, rawKey, cb)
+	if startErr != nil {
+		state := StateError
+		if isSSHCredError(startErr) {
+			state = StateAuthFailed
+		}
+		m.failedSpecHash = specHash
+		m.stateMu.Lock()
+		m.status = model.OpenVPNRuntimeStatus{
+			Available:         true,
+			Protocol:          model.IntranetProtocolSSH,
+			Enabled:           true,
+			State:             state,
+			ActiveProfileID:   prof.ID,
+			ActiveProfileName: prof.Name,
+			ServerAddr:        srvAddr,
+			LastError:         startErr.Error(),
+		}
+		m.stateMu.Unlock()
+		return nil
+	}
+
+	m.sshSess = sess
+	m.stopIntent = false
+	m.lastSpecHash = specHash
+
+	m.stateMu.Lock()
+	// Preserve StateConnected if fast loopback SSH handshake already completed before stateMu was acquired
+	if m.status.ActiveProfileID != prof.ID || (m.status.State != StateConnected && m.status.State != StateAuthFailed && m.status.State != StateError) {
+		m.status = model.OpenVPNRuntimeStatus{
+			Available:         true,
+			Protocol:          model.IntranetProtocolSSH,
+			Enabled:           true,
+			State:             StateConnecting,
+			ActiveProfileID:   prof.ID,
+			ActiveProfileName: prof.Name,
+			Interface:         "ssh0",
+			LocalProxyPort:    sess.SOCKSPort(),
+			ServerAddr:        srvAddr,
+			EffectiveRoutes:   effRoutes,
+			DNSDomains:        effDomains,
+		}
+		m.remoteServerIPs = nil
+	} else {
+		m.status.Protocol = model.IntranetProtocolSSH
+		m.status.EffectiveRoutes = effRoutes
+		m.status.DNSDomains = effDomains
+		m.status.LocalProxyPort = sess.SOCKSPort()
+	}
+	m.stateMu.Unlock()
+	return nil
+}
+
+func (m *Manager) applyOpenVPNLocked(prof model.OpenVPNProfile) error {
 	binPath := m.resolveBinaryLocked()
 	if binPath == "" {
 		m.stopLocked()
@@ -614,6 +994,7 @@ func (m *Manager) Apply(cfg model.AppConfig) error {
 	initRoutes := append([]string(nil), prof.ExtraCIDRs...)
 	m.stateMu.Lock()
 	m.status = model.OpenVPNRuntimeStatus{
+		Protocol:          model.IntranetProtocolOpenVPN,
 		Enabled:           true,
 		State:             StateConnecting,
 		ActiveProfileID:   prof.ID,
@@ -631,19 +1012,27 @@ func (m *Manager) Apply(cfg model.AppConfig) error {
 	return nil
 }
 
-// TriggerReconnect signals a running OpenVPN tunnel to re-establish transport after a physical Wi-Fi/NIC switch.
+// TriggerReconnect signals a running intranet tunnel to re-establish transport after a physical Wi-Fi/NIC switch.
 func (m *Manager) TriggerReconnect() {
 	m.mu.Lock()
 	conn := m.mgmtConn
+	wgS := m.wgSess
+	sshS := m.sshSess
 	m.mu.Unlock()
 	if conn != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(800 * time.Millisecond))
 		_, _ = io.WriteString(conn, "signal SIGUSR1\r\n")
 		_ = conn.SetWriteDeadline(time.Time{})
 	}
+	if wgS != nil {
+		wgS.TriggerKeepalive()
+	}
+	if sshS != nil {
+		sshS.TriggerReconnect()
+	}
 }
 
-// Stop terminates any managed OpenVPN process and cleans up OS Split-DNS and virtual adapter handles.
+// Stop terminates any managed intranet tunnel and cleans up OS Split-DNS and virtual adapter handles.
 func (m *Manager) Stop() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -652,6 +1041,8 @@ func (m *Manager) Stop() {
 	m.stateMu.Lock()
 	m.status.Enabled = false
 	m.status.State = StateDisconnected
+	m.status.LocalProxyPort = 0
+	m.status.LocalDNSPort = 0
 	m.status.UpBytes = 0
 	m.status.DownBytes = 0
 	m.remoteServerIPs = nil
@@ -670,6 +1061,10 @@ func (m *Manager) stopLocked() {
 	m.mgmtConn = nil
 	proc := m.proc
 	m.proc = nil
+	wgS := m.wgSess
+	m.wgSess = nil
+	sshS := m.sshSess
+	m.sshSess = nil
 
 	if conn != nil {
 		_ = conn.SetWriteDeadline(time.Now().Add(400 * time.Millisecond))
@@ -678,6 +1073,12 @@ func (m *Manager) stopLocked() {
 	}
 	if proc != nil {
 		proc.StopGracefully(1600 * time.Millisecond)
+	}
+	if wgS != nil {
+		wgS.Close()
+	}
+	if sshS != nil {
+		sshS.Close()
 	}
 	if m.privileged {
 		CleanupPlatformSplitDNS(true)

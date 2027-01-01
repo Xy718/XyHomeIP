@@ -30,7 +30,7 @@ import (
 	"xy-home-ip/internal/singbox"
 )
 
-const DaemonVersion = "1.0.10"
+const DaemonVersion = "1.0.11"
 const DaemonAppID = "xyhomeip"
 
 func defaultPhysNICFallback() string {
@@ -1227,6 +1227,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/proxies/auto-transit", s.auth(s.handleAutoTransit))
 	mux.HandleFunc("/api/proxies/optimize-transit", s.auth(s.handleOptimizeTransit))
 	mux.HandleFunc("/api/openvpn", s.auth(s.handleOpenVPN))
+	mux.HandleFunc("/api/intranet", s.auth(s.handleOpenVPN))
 	mux.HandleFunc("/api/simulate", s.auth(s.handleSimulateRoute))
 	mux.HandleFunc("/api/rules", s.auth(s.handleRules))
 	mux.HandleFunc("/api/series", s.auth(s.handleSeries))
@@ -1386,6 +1387,7 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 		ovpnProfiles = append(ovpnProfiles, map[string]any{
 			"id":     p.ID,
 			"name":   p.Name,
+			"type":   model.EffectiveIntranetProtocol(p.Type),
 			"server": p.Server,
 		})
 	}
@@ -1409,8 +1411,9 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
+	intranetTUN := s.hasActiveLocalProxyIntranet() && cfg.TunEnabled
 	tunActive := s.privileged && s.sb.TUNRunning() &&
-		((cfg.Enabled && cfg.TunEnabled && hasEnabledRule(cfg)) || (clashActive && cfg.TunEnabled))
+		((cfg.Enabled && cfg.TunEnabled && hasEnabledRule(cfg)) || (clashActive && cfg.TunEnabled) || intranetTUN)
 	activeNode := s.sb.ResolveActiveClashName(cfg.Clash.Nodes)
 	if activeNode == "" && len(cfg.Clash.Nodes) > 0 {
 		if cfg.Clash.SelectedNodeID != "" && cfg.Clash.SelectedNodeID != "__auto__" {
@@ -1454,6 +1457,7 @@ func (s *Server) handleTrayState(w http.ResponseWriter, r *http.Request) {
 		"clash_active_node":     activeNode,
 		"set_system_proxy":      cfg.Clash.SetSystemProxy,
 		"ovpn_enabled":          cfg.OpenVPN.Enabled && len(cfg.OpenVPN.Profiles) > 0,
+		"ovpn_protocol":         ovpnSt.Protocol,
 		"ovpn_state":            ovpnSt.State,
 		"ovpn_active_id":        ovpnSt.ActiveProfileID,
 		"ovpn_active_name":      ovpnSt.ActiveProfileName,
@@ -1664,15 +1668,17 @@ func (s *Server) buildHealthWarnings(cfg model.AppConfig, sysManaged, tunActive,
 		}
 	}
 
-	// 6. Managed OpenVPN connection errors or missing privilege
+	// 6. Managed intranet tunnel connection errors or missing privilege (OpenVPN OS virtual NIC)
 	if s.ovpn != nil && cfg.OpenVPN.Enabled && len(cfg.OpenVPN.Profiles) > 0 {
 		ovpnSt := s.ovpn.Status(cfg)
-		if !s.privileged && runtime.GOOS == "darwin" {
+		activeProf, _ := model.ResolveActiveOpenVPNProfile(cfg.OpenVPN)
+		needsPrivForAdapter := model.EffectiveIntranetProtocol(activeProf.Type) == model.IntranetProtocolOpenVPN
+		if !s.privileged && needsPrivForAdapter && runtime.GOOS == "darwin" {
 			warnings = append(warnings, HealthWarning{
 				ID:      "ovpn-unprivileged",
 				Level:   "warning",
 				Scope:   "openvpn",
-				Message: "内网专网需要系统授权才能创建虚拟网卡与专网路由",
+				Message: "OpenVPN 专网需要系统授权才能创建虚拟网卡与专网路由",
 				Action:  "authorize",
 			})
 		} else if ovpnSt.State == openvpn.StateAuthFailed || ovpnSt.State == openvpn.StateError {
@@ -1726,9 +1732,11 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		sysManaged = false
 	}
 	clashActive := cfg.Clash.Enabled && len(cfg.Clash.Nodes) > 0
+	intranetTUN := s.hasActiveLocalProxyIntranet() && cfg.TunEnabled
 	tunActive := s.privileged && s.sb.TUNRunning() &&
 		((cfg.Enabled && cfg.TunEnabled && hasEnabledRule(cfg)) ||
-			(clashActive && cfg.TunEnabled))
+			(clashActive && cfg.TunEnabled) ||
+			intranetTUN)
 
 	s.sampleSingBoxConnections(false)
 	genActiveNode := s.sb.ResolveActiveClashName(cfg.Clash.Nodes)

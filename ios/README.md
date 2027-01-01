@@ -28,7 +28,7 @@ chmod +x scripts/build-ios.sh
 构建产物输出至 `dist/`（均已被 `.gitignore` 忽略）：
 
 - 真机应用包：`dist/ios/XyHomeIP.app`（内含 `PlugIns/XyHomeIPTunnel.appex`）
-- 免签名安装包：`dist/ios/XyHomeIP-v1.0.10-ios-arm64-unsigned.ipa`
+- 免签名安装包：`dist/ios/XyHomeIP-v1.0.11-ios-arm64-unsigned.ipa`
 - 模拟器应用包：`dist/ios-sim/XyHomeIP.app`
 
 ## 开发者账号到位后的真机签名（敏感信息防泄漏）

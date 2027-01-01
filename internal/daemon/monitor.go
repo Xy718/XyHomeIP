@@ -808,7 +808,7 @@ func (s *Server) sampleMonitorTick() {
 			if strings.HasPrefix(leaf, "direct-vpn-") {
 				iface := strings.TrimPrefix(leaf, "direct-vpn-")
 				if s.isManagedOpenVPNInterface(iface, cfg) {
-					exitName = "内网专网 / " + iface
+					exitName = s.managedIntranetExitLabel(iface, cfg)
 					ruleLabel = "内网专网"
 				} else {
 					exitName = "企业 VPN / " + iface

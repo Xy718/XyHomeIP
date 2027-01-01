@@ -313,10 +313,13 @@ export interface UpdateStatus {
 }
 
 export type VPNRoutePolicy = "split" | "full";
+export type IntranetProtocol = "openvpn" | "wireguard" | "ssh";
+export type SSHAuthType = "key" | "password";
 
 export interface OpenVPNProfile {
   id: string;
   name: string;
+  type?: IntranetProtocol | string;
   server: string;
   port: number;
   proto: "udp" | "tcp" | string;
@@ -325,6 +328,14 @@ export interface OpenVPNProfile {
   username?: string;
   password?: string;
   key_passphrase?: string;
+  wg_address?: string;
+  wg_dns?: string[];
+  wg_allowed_ips?: string[];
+  wg_public_key?: string;
+  wg_mtu?: number;
+  wg_persistent_keepalive?: number;
+  ssh_auth_type?: SSHAuthType | string;
+  has_ssh_private_key?: boolean;
   route_policy?: VPNRoutePolicy | string;
   extra_domains?: string[];
   extra_cidrs?: string[];
@@ -339,15 +350,20 @@ export interface OpenVPNConfig {
 
 export interface OpenVPNRuntimeStatus {
   available: boolean;
+  protocol?: IntranetProtocol | string;
   version?: string;
   enabled: boolean;
   state: "disconnected" | "connecting" | "connected" | "reconnecting" | "auth_failed" | "error" | string;
   active_profile_id?: string;
   active_profile_name?: string;
   interface?: string;
+  local_proxy_port?: number;
+  local_dns_port?: number;
   virtual_ip?: string;
   gateway_ip?: string;
   server_addr?: string;
+  handshake_at?: string;
+  ssh_fingerprint?: string;
   connected_since_unix?: number;
   connected_at?: string;
   up_bytes: number;
@@ -362,6 +378,7 @@ export interface OpenVPNRuntimeStatus {
 
 export interface DiscoveredLocalOVPN {
   name: string;
+  type?: IntranetProtocol | string;
   path: string;
   source: string;
   server?: string;
@@ -371,8 +388,11 @@ export interface DiscoveredLocalOVPN {
 
 export interface VPNTunnelInfo {
   interface: string;
+  protocol?: string;
   owner_name?: string;
   owner_path?: string;
+  local_socks_port?: number;
+  local_dns_port?: number;
   routes: string[];
   dns_servers?: string[];
   dns_domains?: string[];

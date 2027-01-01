@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 	"xy-home-ip/internal/openvpn"
 )
 
-// OpenVPNManager exposes the Server's managed OpenVPN controller (used by status/routing and unit tests).
+// OpenVPNManager exposes the Server's managed intranet tunnel controller (OpenVPN, WireGuard, SSH Bastion).
 func (s *Server) OpenVPNManager() *openvpn.Manager {
 	return s.ovpn
 }
@@ -27,8 +28,33 @@ func (s *Server) isManagedOpenVPNInterface(iface string, cfg model.AppConfig) bo
 	return st.Interface != "" && strings.EqualFold(strings.TrimSpace(st.Interface), strings.TrimSpace(iface))
 }
 
-// detectEnvWithManagedOpenVPN inspects the host network environment and merges active managed OpenVPN
-// tunnel routes, Split-DNS domains, and server /32 exclusions at Priority 0.
+func (s *Server) managedIntranetExitLabel(iface string, cfg model.AppConfig) string {
+	if s.ovpn != nil {
+		st := s.ovpn.Status(cfg)
+		if st.Interface != "" && strings.EqualFold(strings.TrimSpace(st.Interface), strings.TrimSpace(iface)) {
+			switch model.EffectiveIntranetProtocol(st.Protocol) {
+			case model.IntranetProtocolWireGuard:
+				return "内网专网 / WireGuard"
+			case model.IntranetProtocolSSH:
+				return "内网专网 / SSH 跳板"
+			default:
+				return "内网专网 / " + iface
+			}
+		}
+	}
+	return "内网专网 / " + iface
+}
+
+func (s *Server) hasActiveLocalProxyIntranet() bool {
+	if s.ovpn == nil {
+		return false
+	}
+	vt, _, ok := s.ovpn.ActiveVPNTunnelInfo()
+	return ok && vt.LocalSOCKSPort > 0
+}
+
+// detectEnvWithManagedOpenVPN inspects the host network environment and merges active managed intranet
+// tunnel routes (OpenVPN, WireGuard, or SSH Bastion), Split-DNS domains, and server /32 exclusions at Priority 0.
 func (s *Server) detectEnvWithManagedOpenVPN() netenv.EnvironmentSnapshot {
 	env := netenv.Detect(model.OwnPortMin, model.OwnPortMax, s.userHome)
 	if s.ovpn == nil {
@@ -110,6 +136,20 @@ func deriveImportedOVPNProfileName(explicitName, fileName, localPath, rawText, f
 	return "内网专网"
 }
 
+func validateHostOrIP(raw string) (string, error) {
+	s := strings.Trim(strings.TrimSpace(raw), "[]")
+	if s == "" {
+		return "", errors.New("跳板机地址不能为空")
+	}
+	if strings.ContainsAny(s, " \t\r\n/\\@") {
+		return "", errors.New("跳板机地址格式无效，请填写域名或 IP")
+	}
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String(), nil
+	}
+	return s, nil
+}
+
 func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -126,9 +166,15 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID              string    `json:"id"`
 			Name            string    `json:"name"`
+			Type            string    `json:"type"` // "openvpn" | "wireguard" | "ssh"
 			FileName        string    `json:"file_name"`
 			RawOVPN         string    `json:"raw_ovpn"`
+			RawConfig       string    `json:"raw_config"`
 			LocalPath       string    `json:"local_path"`
+			Server          *string   `json:"server"`
+			Port            *int      `json:"port"`
+			SSHAuthType     *string   `json:"ssh_auth_type"`
+			SSHPrivateKey   *string   `json:"ssh_private_key"`
 			Enabled         *bool     `json:"enabled"`
 			ActiveProfileID *string   `json:"active_profile_id"`
 			Reconnect       bool      `json:"reconnect"`
@@ -152,26 +198,31 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
-		rawOVPN := strings.TrimSpace(req.RawOVPN)
+		rawText := strings.TrimSpace(req.RawConfig)
+		if rawText == "" {
+			rawText = strings.TrimSpace(req.RawOVPN)
+		}
 		localPath := strings.TrimSpace(req.LocalPath)
+		reqType := strings.ToLower(strings.TrimSpace(req.Type))
 		var savedProfileID string
 
-		if rawOVPN != "" || localPath != "" {
+		if rawText != "" || localPath != "" {
 			sourceDir := ""
-			rawContent := rawOVPN
+			rawContent := rawText
 			if localPath != "" {
 				cleanLocal := filepath.Clean(localPath)
-				if !strings.EqualFold(filepath.Ext(cleanLocal), ".ovpn") {
-					writeErr(w, http.StatusBadRequest, errors.New("仅支持导入 .ovpn 格式配置文件"))
+				ext := strings.ToLower(filepath.Ext(cleanLocal))
+				if ext != ".ovpn" && ext != ".conf" {
+					writeErr(w, http.StatusBadRequest, errors.New("仅支持导入 .conf 或 .ovpn 格式配置文件"))
 					return
 				}
 				st, sErr := os.Stat(cleanLocal)
 				if sErr != nil || st.IsDir() {
-					writeErr(w, http.StatusBadRequest, errors.New("未找到指定的本地 .ovpn 文件"))
+					writeErr(w, http.StatusBadRequest, errors.New("未找到指定的本地专网配置文件"))
 					return
 				}
 				if st.Size() > 2*1024*1024 {
-					writeErr(w, http.StatusBadRequest, errors.New(".ovpn 文件体积超出限制"))
+					writeErr(w, http.StatusBadRequest, errors.New("专网配置文件体积超出限制"))
 					return
 				}
 				b, rErr := os.ReadFile(cleanLocal)
@@ -183,13 +234,13 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 				sourceDir = filepath.Dir(cleanLocal)
 			}
 
-			parsed, pErr := openvpn.ParseAndSanitizeOVPN(rawContent, sourceDir)
-			if pErr != nil {
-				writeErr(w, http.StatusBadRequest, pErr)
-				return
+			detectedProto := openvpn.DetectIntranetConfigFormat(rawContent)
+			if reqType == model.IntranetProtocolWireGuard || reqType == "wg" {
+				detectedProto = model.IntranetProtocolWireGuard
+			} else if reqType == model.IntranetProtocolOpenVPN {
+				detectedProto = model.IntranetProtocolOpenVPN
 			}
 
-			profName := deriveImportedOVPNProfileName(req.Name, req.FileName, localPath, rawContent, parsed.Server)
 			routePol := model.OpenVPNRoutePolicySplit
 			if req.RoutePolicy != nil {
 				routePol, _ = model.ParseOpenVPNRoutePolicy(*req.RoutePolicy)
@@ -213,73 +264,277 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			if existingIdx < 0 {
-				targetID = model.NewID("ovpn")
+
+			if detectedProto == model.IntranetProtocolWireGuard {
+				parsedWG, wgErr := openvpn.ParseAndSanitizeWireGuard(rawContent)
+				if wgErr != nil {
+					writeErr(w, http.StatusBadRequest, wgErr)
+					return
+				}
+				if existingIdx < 0 {
+					targetID = model.NewID("wg")
+				}
+				if err := s.store.SaveWireGuardPayload(targetID, parsedWG.SanitizedContent); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
+				profName := deriveImportedOVPNProfileName(req.Name, req.FileName, localPath, rawContent, parsedWG.Server)
+				nowStr := time.Now().Format("2006-01-02 15:04")
+
+				mergedDomains := mergeDomainsPreservingDisplay(parsedWG.DNSDomains, extraDomains)
+				_, uErr := s.store.Update(func(cfg *model.AppConfig) error {
+					item := model.OpenVPNProfile{
+						ID:                    targetID,
+						Name:                  profName,
+						Type:                  model.IntranetProtocolWireGuard,
+						Server:                parsedWG.Server,
+						Port:                  parsedWG.Port,
+						Proto:                 "udp",
+						WGAddress:             parsedWG.AddressDisplay,
+						WGDNS:                 parsedWG.DNSServers,
+						WGAllowedIPs:          parsedWG.AllowedIPs,
+						WGPublicKey:           parsedWG.PublicKeyBase64,
+						WGMTU:                 parsedWG.MTU,
+						WGPersistentKeepalive: parsedWG.Keepalive,
+						RoutePolicy:           routePol,
+						ExtraDomains:          mergedDomains,
+						ExtraCIDRs:            extraCIDRs,
+						UpdatedAt:             nowStr,
+					}
+					if existingIdx >= 0 && existingIdx < len(cfg.OpenVPN.Profiles) {
+						prev := cfg.OpenVPN.Profiles[existingIdx]
+						if req.RoutePolicy == nil {
+							item.RoutePolicy = prev.RoutePolicy
+						}
+						if req.ExtraDomains == nil {
+							item.ExtraDomains = mergeDomainsPreservingDisplay(parsedWG.DNSDomains, prev.ExtraDomains)
+						}
+						if req.ExtraCIDRs == nil {
+							item.ExtraCIDRs = prev.ExtraCIDRs
+						}
+					}
+					replaced := false
+					for i := range cfg.OpenVPN.Profiles {
+						if cfg.OpenVPN.Profiles[i].ID == targetID {
+							cfg.OpenVPN.Profiles[i] = item
+							replaced = true
+							break
+						}
+					}
+					if !replaced {
+						cfg.OpenVPN.Profiles = append(cfg.OpenVPN.Profiles, item)
+					}
+					cfg.OpenVPN.ActiveProfileID = targetID
+					if req.Enabled != nil {
+						cfg.OpenVPN.Enabled = *req.Enabled
+					} else if req.AutoConnect != nil && *req.AutoConnect {
+						cfg.OpenVPN.Enabled = true
+					}
+					model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+					return nil
+				})
+				if uErr != nil {
+					writeErr(w, http.StatusInternalServerError, uErr)
+					return
+				}
+				savedProfileID = targetID
+			} else {
+				parsed, pErr := openvpn.ParseAndSanitizeOVPN(rawContent, sourceDir)
+				if pErr != nil {
+					writeErr(w, http.StatusBadRequest, pErr)
+					return
+				}
+				profName := deriveImportedOVPNProfileName(req.Name, req.FileName, localPath, rawContent, parsed.Server)
+				if existingIdx < 0 {
+					targetID = model.NewID("ovpn")
+				}
+				if err := s.store.SaveOpenVPNPayload(targetID, parsed.SanitizedContent); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
+
+				nowStr := time.Now().Format("2006-01-02 15:04")
+				_, uErr := s.store.Update(func(cfg *model.AppConfig) error {
+					item := model.OpenVPNProfile{
+						ID:            targetID,
+						Name:          profName,
+						Type:          model.IntranetProtocolOpenVPN,
+						Server:        parsed.Server,
+						Port:          parsed.Port,
+						Proto:         parsed.Proto,
+						NeedsUserPass: parsed.NeedsUserPass,
+						NeedsKeyPass:  parsed.NeedsKeyPass,
+						RoutePolicy:   routePol,
+						ExtraDomains:  extraDomains,
+						ExtraCIDRs:    extraCIDRs,
+						UpdatedAt:     nowStr,
+					}
+					if existingIdx >= 0 && existingIdx < len(cfg.OpenVPN.Profiles) {
+						prev := cfg.OpenVPN.Profiles[existingIdx]
+						item.Username = prev.Username
+						item.Password = prev.Password
+						item.KeyPassphrase = prev.KeyPassphrase
+						if req.RoutePolicy == nil {
+							item.RoutePolicy = prev.RoutePolicy
+						}
+						if req.ExtraDomains == nil {
+							item.ExtraDomains = prev.ExtraDomains
+						}
+						if req.ExtraCIDRs == nil {
+							item.ExtraCIDRs = prev.ExtraCIDRs
+						}
+					}
+					if req.Username != nil {
+						item.Username = strings.TrimSpace(*req.Username)
+					}
+					if req.Password != nil && *req.Password != "••••••••" {
+						item.Password = *req.Password
+					}
+					if req.KeyPassphrase != nil && *req.KeyPassphrase != "••••••••" {
+						item.KeyPassphrase = *req.KeyPassphrase
+					}
+
+					replaced := false
+					for i := range cfg.OpenVPN.Profiles {
+						if cfg.OpenVPN.Profiles[i].ID == targetID {
+							cfg.OpenVPN.Profiles[i] = item
+							replaced = true
+							break
+						}
+					}
+					if !replaced {
+						cfg.OpenVPN.Profiles = append(cfg.OpenVPN.Profiles, item)
+					}
+					cfg.OpenVPN.ActiveProfileID = targetID
+					if req.Enabled != nil {
+						cfg.OpenVPN.Enabled = *req.Enabled
+					} else if req.AutoConnect != nil && *req.AutoConnect {
+						canAuto := (!item.NeedsUserPass || item.Username != "") && (!item.NeedsKeyPass || item.KeyPassphrase != "")
+						if canAuto {
+							cfg.OpenVPN.Enabled = true
+						}
+					}
+					model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
+					return nil
+				})
+				if uErr != nil {
+					writeErr(w, http.StatusInternalServerError, uErr)
+					return
+				}
+				savedProfileID = targetID
 			}
-			if err := s.store.SaveOpenVPNPayload(targetID, parsed.SanitizedContent); err != nil {
-				writeErr(w, http.StatusInternalServerError, err)
+		} else if reqType == model.IntranetProtocolSSH && strings.TrimSpace(req.ID) == "" {
+			// Create new SSH Bastion jump tunnel profile
+			srvRaw := ""
+			if req.Server != nil {
+				srvRaw = *req.Server
+			}
+			cleanServer, hErr := validateHostOrIP(srvRaw)
+			if hErr != nil {
+				writeErr(w, http.StatusBadRequest, hErr)
+				return
+			}
+			port := 22
+			if req.Port != nil && *req.Port > 0 && *req.Port <= 65535 {
+				port = *req.Port
+			}
+			user := ""
+			if req.Username != nil {
+				user = strings.TrimSpace(*req.Username)
+			}
+			if user == "" {
+				writeErr(w, http.StatusBadRequest, errors.New("请填写 SSH 登录用户名"))
 				return
 			}
 
+			authType := model.SSHAuthTypeKey
+			if req.SSHAuthType != nil {
+				authType = model.EffectiveSSHAuthType(*req.SSHAuthType)
+			}
+			passphrase := ""
+			if req.KeyPassphrase != nil && *req.KeyPassphrase != "••••••••" {
+				passphrase = *req.KeyPassphrase
+			}
+			password := ""
+			if req.Password != nil && *req.Password != "••••••••" {
+				password = *req.Password
+			}
+
+			var needsKeyPass bool
+			var rawKeyPEM string
+			if authType == model.SSHAuthTypeKey {
+				if req.SSHPrivateKey == nil || strings.TrimSpace(*req.SSHPrivateKey) == "" {
+					writeErr(w, http.StatusBadRequest, errors.New("请上传或粘贴 SSH 私钥文件"))
+					return
+				}
+				rawKeyPEM = strings.TrimSpace(*req.SSHPrivateKey)
+				_, nk, kErr := openvpn.ParseAndValidateSSHPrivateKey(rawKeyPEM, passphrase)
+				if kErr != nil {
+					writeErr(w, http.StatusBadRequest, kErr)
+					return
+				}
+				needsKeyPass = nk
+			} else {
+				if password == "" {
+					writeErr(w, http.StatusBadRequest, errors.New("请填写 SSH 登录密码"))
+					return
+				}
+			}
+
+			routePol := model.OpenVPNRoutePolicySplit
+			if req.RoutePolicy != nil {
+				routePol, _ = model.ParseOpenVPNRoutePolicy(*req.RoutePolicy)
+			}
+			var extraDomains, extraCIDRs []string
+			if req.ExtraDomains != nil {
+				extraDomains = model.NormalizeOpenVPNExtraDomains(*req.ExtraDomains)
+			}
+			if req.ExtraCIDRs != nil {
+				extraCIDRs = model.NormalizeOpenVPNExtraCIDRs(*req.ExtraCIDRs)
+			}
+			if routePol == model.OpenVPNRoutePolicySplit && len(extraDomains) == 0 && len(extraCIDRs) == 0 {
+				writeErr(w, http.StatusBadRequest, errors.New("分流模式下请至少填写一个目标内网网段或内部域名"))
+				return
+			}
+
+			targetID := model.NewID("ssh")
+			if authType == model.SSHAuthTypeKey {
+				if err := s.store.SaveSSHKeyPayload(targetID, rawKeyPEM); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
+			}
+
+			profName := strings.TrimSpace(req.Name)
+			if profName == "" {
+				profName = "SSH " + cleanServer
+			}
 			nowStr := time.Now().Format("2006-01-02 15:04")
 			_, uErr := s.store.Update(func(cfg *model.AppConfig) error {
 				item := model.OpenVPNProfile{
-					ID:            targetID,
-					Name:          profName,
-					Server:        parsed.Server,
-					Port:          parsed.Port,
-					Proto:         parsed.Proto,
-					NeedsUserPass: parsed.NeedsUserPass,
-					NeedsKeyPass:  parsed.NeedsKeyPass,
-					RoutePolicy:   routePol,
-					ExtraDomains:  extraDomains,
-					ExtraCIDRs:    extraCIDRs,
-					UpdatedAt:     nowStr,
+					ID:               targetID,
+					Name:             profName,
+					Type:             model.IntranetProtocolSSH,
+					Server:           cleanServer,
+					Port:             port,
+					Proto:            "tcp",
+					SSHAuthType:      authType,
+					HasSSHPrivateKey: authType == model.SSHAuthTypeKey,
+					NeedsKeyPass:     needsKeyPass,
+					Username:         user,
+					Password:         password,
+					KeyPassphrase:    passphrase,
+					RoutePolicy:      routePol,
+					ExtraDomains:     extraDomains,
+					ExtraCIDRs:       extraCIDRs,
+					UpdatedAt:        nowStr,
 				}
-				if existingIdx >= 0 && existingIdx < len(cfg.OpenVPN.Profiles) {
-					prev := cfg.OpenVPN.Profiles[existingIdx]
-					item.Username = prev.Username
-					item.Password = prev.Password
-					item.KeyPassphrase = prev.KeyPassphrase
-					if req.RoutePolicy == nil {
-						item.RoutePolicy = prev.RoutePolicy
-					}
-					if req.ExtraDomains == nil {
-						item.ExtraDomains = prev.ExtraDomains
-					}
-					if req.ExtraCIDRs == nil {
-						item.ExtraCIDRs = prev.ExtraCIDRs
-					}
-				}
-				if req.Username != nil {
-					item.Username = strings.TrimSpace(*req.Username)
-				}
-				if req.Password != nil && *req.Password != "••••••••" {
-					item.Password = *req.Password
-				}
-				if req.KeyPassphrase != nil && *req.KeyPassphrase != "••••••••" {
-					item.KeyPassphrase = *req.KeyPassphrase
-				}
-
-				replaced := false
-				for i := range cfg.OpenVPN.Profiles {
-					if cfg.OpenVPN.Profiles[i].ID == targetID {
-						cfg.OpenVPN.Profiles[i] = item
-						replaced = true
-						break
-					}
-				}
-				if !replaced {
-					cfg.OpenVPN.Profiles = append(cfg.OpenVPN.Profiles, item)
-				}
+				cfg.OpenVPN.Profiles = append(cfg.OpenVPN.Profiles, item)
 				cfg.OpenVPN.ActiveProfileID = targetID
 				if req.Enabled != nil {
 					cfg.OpenVPN.Enabled = *req.Enabled
 				} else if req.AutoConnect != nil && *req.AutoConnect {
-					canAuto := (!item.NeedsUserPass || item.Username != "") && (!item.NeedsKeyPass || item.KeyPassphrase != "")
-					if canAuto {
-						cfg.OpenVPN.Enabled = true
-					}
+					cfg.OpenVPN.Enabled = true
 				}
 				model.NormalizeOpenVPNConfig(&cfg.OpenVPN)
 				return nil
@@ -292,6 +547,7 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 		} else if strings.TrimSpace(req.ID) != "" {
 			targetID := strings.TrimSpace(req.ID)
 			nowStr := time.Now().Format("2006-01-02 15:04")
+			var pendingSSHKey string
 			_, uErr := s.store.Update(func(cfg *model.AppConfig) error {
 				found := false
 				for i := range cfg.OpenVPN.Profiles {
@@ -302,6 +558,19 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 					found = true
 					if strings.TrimSpace(req.Name) != "" {
 						p.Name = strings.TrimSpace(req.Name)
+					}
+					if req.Server != nil && strings.TrimSpace(*req.Server) != "" {
+						cleanSrv, hErr := validateHostOrIP(*req.Server)
+						if hErr != nil {
+							return hErr
+						}
+						p.Server = cleanSrv
+					}
+					if req.Port != nil && *req.Port > 0 && *req.Port <= 65535 {
+						p.Port = *req.Port
+					}
+					if req.SSHAuthType != nil {
+						p.SSHAuthType = model.EffectiveSSHAuthType(*req.SSHAuthType)
 					}
 					if req.RoutePolicy != nil {
 						pol, _ := model.ParseOpenVPNRoutePolicy(*req.RoutePolicy)
@@ -322,6 +591,21 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 					if req.KeyPassphrase != nil && *req.KeyPassphrase != "••••••••" {
 						p.KeyPassphrase = *req.KeyPassphrase
 					}
+					if model.EffectiveIntranetProtocol(p.Type) == model.IntranetProtocolSSH {
+						if p.RoutePolicy == model.OpenVPNRoutePolicySplit && len(p.ExtraDomains) == 0 && len(p.ExtraCIDRs) == 0 {
+							return errors.New("分流模式下请至少保留一个目标内网网段或内部域名")
+						}
+						if req.SSHPrivateKey != nil && strings.TrimSpace(*req.SSHPrivateKey) != "" {
+							rawK := strings.TrimSpace(*req.SSHPrivateKey)
+							_, nk, kErr := openvpn.ParseAndValidateSSHPrivateKey(rawK, p.KeyPassphrase)
+							if kErr != nil {
+								return kErr
+							}
+							pendingSSHKey = rawK
+							p.HasSSHPrivateKey = true
+							p.NeedsKeyPass = nk
+						}
+					}
 					p.UpdatedAt = nowStr
 					break
 				}
@@ -340,6 +624,12 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 			if uErr != nil {
 				writeErr(w, http.StatusBadRequest, uErr)
 				return
+			}
+			if pendingSSHKey != "" {
+				if err := s.store.SaveSSHKeyPayload(targetID, pendingSSHKey); err != nil {
+					writeErr(w, http.StatusInternalServerError, err)
+					return
+				}
 			}
 			savedProfileID = targetID
 		} else {
@@ -360,7 +650,7 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 				}
 				if req.Enabled != nil {
 					if *req.Enabled && len(cfg.OpenVPN.Profiles) == 0 {
-						return errors.New("请先导入 .ovpn 专网配置文件")
+						return errors.New("请先添加内网专网配置")
 					}
 					cfg.OpenVPN.Enabled = *req.Enabled
 				}
@@ -380,8 +670,6 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if err := s.Reconcile(); err != nil {
-			var tunErr interface{ Unwrap() error }
-			_ = tunErr
 			s.setLastError(err.Error())
 		}
 		s.disp.ClosePassthroughConnections()
@@ -443,4 +731,11 @@ func (s *Server) handleOpenVPN(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func mergeDomainsPreservingDisplay(base, extra []string) []string {
+	var combined []string
+	combined = append(combined, base...)
+	combined = append(combined, extra...)
+	return model.NormalizeOpenVPNExtraDomains(combined)
 }
